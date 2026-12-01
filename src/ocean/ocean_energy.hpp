@@ -1,6 +1,11 @@
 #pragma once
 // Sole-ledger transactions. Every public result is committed atomically.
 #include <algorithm>
+#include <array>
+#include <bit>
+#include <cstddef>
+#include <cstring>
+#include <optional>
 #include "hydro_coefficients.hpp"
 #include "hydro_state.hpp"
 
@@ -30,7 +35,6 @@ inline float maintenancePower(const Coefficients& c, float energy) {
 }
 inline bool validState(const HydroState& s) {
     bool ok = true;
-    forEachStateWord(s, [&](std::uint32_t) {}); // Hash traversal remains separate from validation.
     const float* groups[] = {s.com,s.vGround,s.quat,s.LWorld};
     const int counts[] = {3,3,4,3};
     for(int i=0;i<4;++i) for(int j=0;j<counts[i];++j) ok = ok && std::isfinite(groups[i][j]);
@@ -39,7 +43,34 @@ inline bool validState(const HydroState& s) {
     return ok && std::abs(q2-1.0f) <= 2e-5f && s.fatigue >= 0 &&
         (s.status & kStatusCompiled) && !(s.status & ~(kStatusCompiled|kStatusContact|kStatusRailed));
 }
-inline bool loadAt(const Coefficients& c, float tankDepth, const HydroState& s, float energy, Loaded& out) {
+// Transient to one outer step, never a resident fish column. Compare complete
+// coefficient representations and both exact scalar inputs, including +/-0.
+// A source callback may change any input; pointer identity alone is not a key.
+struct StepMemo {
+    std::array<std::byte,sizeof(Coefficients)> coefficientKey;
+    std::uint32_t gasKey=0,fuelKey=0;
+    std::optional<Loaded> loaded;
+    bool inverseReady=false;
+    S3 inverseInput,inverseResult;
+    bool load(const Coefficients& c,float gas,float fuel,Loaded& out) {
+        const auto g=std::bit_cast<std::uint32_t>(gas),f=std::bit_cast<std::uint32_t>(fuel);
+        if(loaded&&g==gasKey&&f==fuelKey&&std::memcmp(coefficientKey.data(),&c,sizeof(c))==0) {
+            out=*loaded; return true;
+        }
+        Loaded next;
+        if(!evalLoad(c,gas,fuel,next)) { out=next; return false; }
+        std::memcpy(coefficientKey.data(),&c,sizeof(c)); gasKey=g; fuelKey=f;
+        loaded.emplace(next); out=next; return true;
+    }
+    bool inverse(const S3& input,S3& out) {
+        if(inverseReady&&std::memcmp(&input,&inverseInput,sizeof(input))==0) { out=inverseResult; return true; }
+        S3 next;
+        if(!invS3(input,next)) return false;
+        inverseInput=input; inverseResult=next; inverseReady=true; out=next; return true;
+    }
+};
+inline bool loadAt(const Coefficients& c, float tankDepth, const HydroState& s, float energy, Loaded& out,
+    StepMemo* memo=nullptr) {
     if (!(tankDepth > 0) || !std::isfinite(tankDepth) || !validState(s) ||
         !(energy >= 0 && energy <= c.energyCapacity) || !std::isfinite(energy) ||
         !(s.fatigue <= c.fatigueCapacity)) return false;
@@ -47,13 +78,15 @@ inline bool loadAt(const Coefficients& c, float tankDepth, const HydroState& s, 
     const float gmax = pressure(tankDepth,tankDepth)*c.gasCapacity;
     if (!(s.gasContent >= 0 && s.gasContent <= gmax) || !std::isfinite(gmax)) return false;
     Loaded next;
-    if(!evalLoad(c,std::min(c.gasCapacity,s.gasContent/p),fuelMass(energy),next)) return false;
+    if(memo) {
+        if(!memo->load(c,std::min(c.gasCapacity,s.gasContent/p),fuelMass(energy),next)) return false;
+    } else if(!evalLoad(c,std::min(c.gasCapacity,s.gasContent/p),fuelMass(energy),next)) return false;
     out=next;
     return true;
 }
-inline bool materialOmega(const Loaded& L, const HydroState& s, V3& out) {
+inline bool materialOmega(const Loaded& L, const HydroState& s, V3& out,StepMemo* memo=nullptr) {
     S3 inv;
-    if(!invS3(L.inertia,inv)) return false;
+    if(memo?!memo->inverse(L.inertia,inv):!invS3(L.inertia,inv)) return false;
     const V3 w = mulS3(inv,unrotate(poseOf(s),v3(s.LWorld)));
     if(!finite(w)) return false;
     out=w; return true;
@@ -85,9 +118,10 @@ inline bool finite(const Parcel& p) {
     return std::isfinite(p.energy) && p.energy >= 0 && finite(p.pointWorld) &&
         finite(p.velocityWorld) && finite(p.spinPerMassWorld);
 }
-inline bool comovingParcel(const Coefficients& c, const Loaded& L, const HydroState& s, float energy, Parcel& p) {
+inline bool comovingParcel(const Coefficients& c, const Loaded& L, const HydroState& s, float energy, Parcel& p,
+    StepMemo* memo=nullptr) {
     V3 omega;
-    if(!materialOmega(L,s,omega)) return false;
+    if(!materialOmega(L,s,omega,memo)) return false;
     const Q4 q=poseOf(s);
     const V3 r=rotate(q,sub(L.hullCentroid,L.com));
     S3 covariance{};
@@ -99,9 +133,10 @@ inline bool comovingParcel(const Coefficients& c, const Loaded& L, const HydroSt
     return finite(p);
 }
 inline bool changeReserve(const Coefficients& c, float tankDepth, HydroState& state,
-                          float& foodReserves, float requestedDelta, const Parcel* incoming, ReserveReceipt& receipt) {
+                          float& foodReserves, float requestedDelta, const Parcel* incoming, ReserveReceipt& receipt,
+                          StepMemo* memo=nullptr) {
     Loaded L;
-    if(!std::isfinite(requestedDelta)||!loadAt(c,tankDepth,state,foodReserves,L)) return false;
+    if(!std::isfinite(requestedDelta)||!loadAt(c,tankDepth,state,foodReserves,L,memo)) return false;
     const float sum=foodReserves+requestedDelta;
     if(!std::isfinite(sum)) return false;
     const float target=std::clamp(sum,0.0f,c.energyCapacity);
@@ -114,7 +149,7 @@ inline bool changeReserve(const Coefficients& c, float tankDepth, HydroState& st
     if(requestedDelta > 0) {
         if(!incoming || !finite(*incoming)) return false;
         p=*incoming;
-    } else if(!comovingParcel(c,L,state,r.spent,p)) return false;
+    } else if(!comovingParcel(c,L,state,r.spent,p,memo)) return false;
     if(requestedDelta < 0) r.removed=p;
     HydroState next=state;
     const float dm=fuelMass(target)-fuelMass(foodReserves);
@@ -131,7 +166,7 @@ inline bool changeReserve(const Coefficients& c, float tankDepth, HydroState& st
         put(next.LWorld,add(v3(state.LWorld),mul(spinAndOrbital,dm)));
     }
     Loaded refreshed;
-    if(!loadAt(c,tankDepth,next,target,refreshed)) return false;
+    if(!loadAt(c,tankDepth,next,target,refreshed,memo)) return false;
     state=next; foodReserves=target; receipt=r;
     return true;
 }
