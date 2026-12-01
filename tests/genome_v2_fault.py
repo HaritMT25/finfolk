@@ -61,6 +61,20 @@ MUTANTS = [
   'SimConfig& sc = nextSim;\n    OceanConfig& oc = nextOcean;',
   'const auto* config = root.find("config");\n    const bool policyInput = config && (config->find("genomeVersion") || config->find("biasGenes") || config->find("hiddenNeurons") || config->find("brainEvalVersion"));\n    SimConfig& sc = policyInput ? nextSim : simConfig;\n    OceanConfig& oc = policyInput ? nextOcean : oceanConfig;',
   'ocean_policy','accepted legacy update publishes both configs'),
+ ('brain_off_reset','src/core/checkpoint_io.hpp',
+  '    nextCfg.predatorBrain = brain;',
+  '    nextCfg.predatorBrain = brain;\n    if (!brain) { const SimConfig defaults; nextCfg.predatorMutation = defaults.predatorMutation; nextCfg.predatorTurnRate = defaults.predatorTurnRate; nextCfg.predatorMinSpeed = defaults.predatorMinSpeed; nextCfg.predatorPrimer = defaults.predatorPrimer; nextCfg.predatorFrozen = defaults.predatorFrozen; }',
+  'config_compat','FAIL brain-off inherited config'),
+ ('converter_libc_renameat2','tools/genome_v2_convert.cpp',
+  '::syscall(SYS_renameat2, AT_FDCWD, temporary.data(), AT_FDCWD,',
+  '::renameat2(AT_FDCWD, temporary.data(), AT_FDCWD,',
+  'converter','FAIL libc renameat2 dependency'),
+ ('converter_reserved_output','tools/genome_v2_convert.cpp',
+  'output.filename().string().starts_with(".genome_v2_convert.")', 'false',
+  'converter','FAIL reserved output refusal'),
+ ('converter_publication_diagnostic','tools/genome_v2_convert.cpp',
+  'if (published)\n            std::cerr', 'if (false)\n            std::cerr',
+  'converter','FAIL published directory sync diagnostic'),
 ]
 
 def main():
@@ -82,6 +96,20 @@ def main():
         run('generator.compile',['c++','-O1','-std=c++20','-ffp-contract=off','-I',str(ROOT/'src'),str(ROOT/'tools/gen_log_weight_table.cpp'),'-o',str(generator)],ROOT)
     def check(label,tree,target,mutated=False,match=None):
         if target=='header':cmd=['node','tests/genome_v2_header_tests.cjs']
+        elif target=='converter':
+            binaries=[]
+            for suffix, flags in [('', []), ('_no_rename', ['-DEVO_CONVERT_NO_RENAMEAT2=1'])]:
+                exe=work/(label+suffix+'.bin')
+                run(label+suffix+'.compile',['c++','-O1','-std=c++20','-ffp-contract=off',
+                    '-I',str(tree/'src'),*flags,str(tree/'tools/genome_v2_convert.cpp'),'-o',str(exe)],tree)
+                binaries.append(str(exe))
+            cmd=[sys.executable,str(tree/'tests/genome_v2_convert.py'),binaries[0],
+                 str(ROOT/'build_serial/evo_boids'),binaries[1]]
+        elif target=='config_compat':
+            exe=work/(label+'.bin')
+            run(label+'.compile',['c++','-O1','-std=c++20','-ffp-contract=off','-I',str(tree/'src'),
+                str(tree/'tests/genome_v2_config_compat.cpp'),'-o',str(exe)],tree)
+            cmd=[str(exe)]
         elif target=='midpoints':
             # Run the named midpoint assertion directly: the exhaustive codec
             # test also catches this defect at a legacy input before reaching

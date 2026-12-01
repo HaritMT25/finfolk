@@ -12,7 +12,8 @@ import subprocess
 import sys
 import tempfile
 
-converter, engine = (str(Path(p).resolve()) for p in sys.argv[1:])
+converter, engine = (str(Path(p).resolve()) for p in sys.argv[1:3])
+no_rename = str(Path(sys.argv[3]).resolve()) if len(sys.argv) > 3 else None
 with tempfile.TemporaryDirectory(prefix='genome_v2_convert.') as work:
     work = Path(work)
     source = work / 'source.json'
@@ -21,6 +22,8 @@ with tempfile.TemporaryDirectory(prefix='genome_v2_convert.') as work:
                     '--save-checkpoint', str(source)], cwd=work, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     original = source.read_bytes()
+    symbols = subprocess.check_output(['nm', '-u', converter], text=True)
+    assert ' renameat2' not in symbols, 'FAIL libc renameat2 dependency'
     # Real converter, injected syscall failures. Match the temp descriptor via
     # /proc so runtime/loader I/O remains untouched. The close fault closes the
     # real fd first, reproducing a deferred write error reported at close.
@@ -34,6 +37,10 @@ with tempfile.TemporaryDirectory(prefix='genome_v2_convert.') as work:
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
+#ifndef RENAME_NOREPLACE
+#define RENAME_NOREPLACE 1
+#endif
 #include <cstdarg>
 #include <string>
 bool temporary(int fd) {
@@ -97,8 +104,18 @@ extern "C" int link(const char* source, const char* destination) noexcept {
     }
     return real(source,destination);
 }
-extern "C" int renameat2(int fromfd, const char* source, int tofd, const char* destination, unsigned flags) noexcept {
-    const auto real = reinterpret_cast<int(*)(int,const char*,int,const char*,unsigned)>(dlsym(RTLD_NEXT,"renameat2"));
+extern "C" long syscall(long number, ...) noexcept {
+    // This single-threaded converter uses the syscall entry only for renameat2.
+    // Fail loudly if that changes rather than forwarding unknown varargs.
+    if (number != SYS_renameat2) std::abort();
+    va_list args; va_start(args,number);
+    const int fromfd = va_arg(args,int);
+    const char* source = va_arg(args,const char*);
+    const int tofd = va_arg(args,int);
+    const char* destination = va_arg(args,const char*);
+    const int flags = va_arg(args,int);
+    va_end(args);
+    const auto real = reinterpret_cast<long(*)(long,...)>(dlsym(RTLD_NEXT,"syscall"));
     trace("rename noreplace\n");
     if (flags != RENAME_NOREPLACE) std::abort();
     const char* mode = std::getenv("CONVERT_FAULT");
@@ -109,7 +126,7 @@ extern "C" int renameat2(int fromfd, const char* source, int tofd, const char* d
     }
     if (mode && !std::strcmp(mode,"fallback_cleanup_race")) { errno = ENOTSUP; return -1; }
     if (!real) { errno = ENOSYS; return -1; }
-    return real(fromfd,source,tofd,destination,flags);
+    return real(number,fromfd,source,tofd,destination,flags);
 }
 // Any attempted creation under the final name is visible in the trace. Neither
 // publication path should ever use this, even with an exclusive open.
@@ -161,7 +178,7 @@ extern "C" int unlink(const char* path) noexcept {
         (work / "trace").write_text("")
         env.update(LD_PRELOAD=str(library), CONVERT_FAULT=fault, CONVERT_OUTPUT=str(output), CONVERT_TRACE=str(work / "trace"))
         p = subprocess.run([converter, str(source), str(output), 'a'*64, '1'], env=env, capture_output=True, umask=0o027)
-        assert p.returncode == expected, (fault, p.returncode, p.stderr)
+        assert p.returncode == expected, ('FAIL reserved output refusal' if output.name.startswith('.genome_v2_convert.') else fault, p.returncode, p.stderr)
         assert source.read_bytes() == original
         leaked = list(work.glob('.genome_v2_convert.*'))
         events = (work / 'trace').read_text().splitlines()
@@ -175,6 +192,12 @@ extern "C" int unlink(const char* path) noexcept {
         else:
             assert not leaked, 'temporary output leaked'
         return p
+    # Deterministic collision candidate: refuse before loading/creating anything.
+    for name in ['.genome_v2_convert.ABC123', '.genome_v2_convert.']:
+        output = work / name
+        p = run(output, expected=2)
+        assert b'reserved temporary namespace' in p.stderr
+        assert not output.exists() and not (work / 'trace').read_text()
     destination = work / 'converted.json'
     run(destination)
     assert (work / 'trace').read_text().splitlines() == ['file fsync', 'link', 'directory fsync']
@@ -211,7 +234,9 @@ extern "C" int unlink(const char* path) noexcept {
     assert output.read_bytes() == b'competitor'
     for fault in ['dir_fsync', 'fallback_dir_fsync']:
         output = work / (fault + '.json')
-        run(output, fault, 1)
+        p = run(output, fault, 1)
+        assert b'was published' in p.stderr and str(output).encode() in p.stderr, 'FAIL published directory sync diagnostic'
+        assert b'directory synchronization failed' in p.stderr and b'file remains present' in p.stderr, 'FAIL published directory sync diagnostic'
         assert output.read_bytes() == converted, 'directory sync failure must retain complete published output'
         assert (work / 'trace').read_text().splitlines() == (['file fsync', 'link', 'directory fsync']
             if fault == 'dir_fsync' else ['file fsync', 'link', 'rename noreplace', 'directory fsync'])
@@ -224,4 +249,16 @@ extern "C" int unlink(const char* path) noexcept {
     run(output, expected=1)
     run(output, 'fallback', expected=1)
     assert output.is_symlink() and os.readlink(output) == 'missing.json'
+    if no_rename:
+        converter = no_rename
+        output = work / 'no_rename_link.json'
+        run(output)
+        assert output.read_bytes() == converted
+        for fault in ['fallback', 'fallback_exdev', 'fallback_enotsup']:
+            output = work / ('no_rename_' + fault + '.json')
+            p = run(output, fault, 1)
+            assert b'could not publish' in p.stderr and not output.exists()
+            assert (work / 'trace').read_text().splitlines() == ['file fsync', 'link']
+            run(output)
+            assert output.read_bytes() == converted
 print('PASS atomic converter (permissions, durability, fallback, cleanup warning): exact publish order, short writes/EINTR, interrupt, write/close/sync failures, safe-primitive refusal, replacement during cleanup, no-clobber race, symlink and source identity')

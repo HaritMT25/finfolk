@@ -6,6 +6,12 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#ifndef RENAME_NOREPLACE
+#define RENAME_NOREPLACE 1
+#endif
+#endif
 #include <vector>
 #include <iostream>
 #include "core/checkpoint_io.hpp"
@@ -23,6 +29,11 @@ int main(int argc, char** argv) {
     namespace fs = std::filesystem;
     const fs::path input = fs::absolute(argv[1]).lexically_normal();
     const fs::path output = fs::absolute(argv[2]).lexically_normal();
+    // Keep every final name distinct from mkstemp's reserved namespace.
+    if (output.filename().string().starts_with(".genome_v2_convert.")) {
+        std::cerr << "output basename uses reserved temporary namespace .genome_v2_convert.\n";
+        return 2;
+    }
     if (input == output || fs::exists(output)) {
         std::cerr << "output must be a new path distinct from input\n"; return 2;
     }
@@ -69,9 +80,9 @@ int main(int argc, char** argv) {
                 // The complete, synced sibling is the only writable file.
                 // A non-replacing rename consumes its name atomically; no
                 // fallback may expose incomplete bytes or remove output.
-#if defined(__linux__)
-                if (::renameat2(AT_FDCWD, temporary.data(), AT_FDCWD,
-                                output.c_str(), RENAME_NOREPLACE) == 0) {
+#if defined(__linux__) && defined(SYS_renameat2) && !defined(EVO_CONVERT_NO_RENAMEAT2)
+                if (::syscall(SYS_renameat2, AT_FDCWD, temporary.data(), AT_FDCWD,
+                              output.c_str(), RENAME_NOREPLACE) == 0) {
                     failure = 0;
                     published = true;
                     temporary.clear(); // rename consumed the temporary name
@@ -93,7 +104,12 @@ int main(int argc, char** argv) {
         }
     }
     if (failure) {
-        std::cerr << "could not publish converted checkpoint: " << std::strerror(failure) << '\n';
+        if (published)
+            std::cerr << "converted checkpoint was published at '" << output.string()
+                      << "'; directory synchronization failed: " << std::strerror(failure)
+                      << "; the file remains present\n";
+        else
+            std::cerr << "could not publish converted checkpoint: " << std::strerror(failure) << '\n';
         return 1;
     }
     return 0;

@@ -1419,18 +1419,10 @@ inline bool deserialize(const std::string& text, World& world, std::string& erro
     nextCfg.biasGenes = false;
     nextCfg.hiddenNeurons = 12;
     nextCfg.brainEvalVersion = 1;
-    // The incoming format determines the brain before policy validation.
-    // Brain-off writers omit these fields; stale Stage-C settings must not
-    // affect acceptance or the resumed config.
+    // Match deserialize's historical validation order: omitted brain-only
+    // fields inherit the destination, while policy checks use the incoming
+    // brain mode (a reused Stage-C primer is inert for a brain-off load).
     nextCfg.predatorBrain = brain;
-    if (!brain) {
-        const SimConfig defaults;
-        nextCfg.predatorMutation = defaults.predatorMutation;
-        nextCfg.predatorTurnRate = defaults.predatorTurnRate;
-        nextCfg.predatorMinSpeed = defaults.predatorMinSpeed;
-        nextCfg.predatorPrimer = defaults.predatorPrimer;
-        nextCfg.predatorFrozen = defaults.predatorFrozen;
-    }
     if (!readConfig(j, nextCfg, error)) { error = "config: " + error; return false; }
     if (const char* why = predatorBrainConfigError(nextCfg)) {
         error = std::string("config: ") + why;
