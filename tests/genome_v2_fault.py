@@ -53,12 +53,28 @@ MUTANTS = [
  ('conversion_state','src/core/genome_v2_conversion.hpp','creature.nnet = std::move(net);','creature.nnet = std::move(net); creature.lineageId = 0;','tests','conversion state and lineage'),
  ('bias_reach_oob','src/ocean/ocean_world.hpp','src < NUM_SENSES + MAX_INTERNAL_NEURONS && reach[src - NUM_SENSES]','reach[src - NUM_SENSES]','reach',"runtime error: index 12 out of bounds for type 'bool [12]'"),
  ('header_trust','web/ocean_handoff.js','if (a.policy !== e.policy) return "its brain policy differs from its header";','if (false) return "its brain policy differs from its header";','header','header trust'),
- ('header_duplicate','web/ocean_handoff.js','if (policyKeys.indexOf(r.key) >= 0 &&','if (false && policyKeys.indexOf(r.key) >= 0 &&','header','header duplicate'),
- ('policy_assign_then_validate','src/ocean/ocean_config.hpp','SimConfig& sc = nextSim;','SimConfig& sc = simConfig;','ocean_policy','policy refusal preserves all config bytes'),
+ ('header_duplicate','web/ocean_handoff.js','parsedHeader.repeats.forEach(function (r) {','parsedHeader.repeats.forEach(function (r) { return;','header','header duplicate'),
+ # The inner reader now owns refusal rollback. These outer-alias mutants
+ # target lost ACCEPTED updates when a stale staged copy is published.
+ ('policy_assign_then_validate','src/ocean/ocean_config.hpp','SimConfig& sc = nextSim;','SimConfig& sc = simConfig;','ocean_policy','accepted policy update publishes sim config'),
  ('policy_input_only_staging','src/ocean/ocean_config.hpp',
   'SimConfig& sc = nextSim;\n    OceanConfig& oc = nextOcean;',
   'const auto* config = root.find("config");\n    const bool policyInput = config && (config->find("genomeVersion") || config->find("biasGenes") || config->find("hiddenNeurons") || config->find("brainEvalVersion"));\n    SimConfig& sc = policyInput ? nextSim : simConfig;\n    OceanConfig& oc = policyInput ? nextOcean : oceanConfig;',
-  'ocean_policy','policy refusal preserves all config bytes'),
+  'ocean_policy','accepted legacy update publishes both configs'),
+ ('brain_off_reset','src/core/checkpoint_io.hpp',
+  '    nextCfg.predatorBrain = brain;',
+  '    nextCfg.predatorBrain = brain;\n    if (!brain) { const SimConfig defaults; nextCfg.predatorMutation = defaults.predatorMutation; nextCfg.predatorTurnRate = defaults.predatorTurnRate; nextCfg.predatorMinSpeed = defaults.predatorMinSpeed; nextCfg.predatorPrimer = defaults.predatorPrimer; nextCfg.predatorFrozen = defaults.predatorFrozen; }',
+  'config_compat','FAIL brain-off inherited config'),
+ ('converter_libc_renameat2','tools/genome_v2_convert.cpp',
+  '::syscall(SYS_renameat2, AT_FDCWD, temporary.data(), AT_FDCWD,',
+  '::renameat2(AT_FDCWD, temporary.data(), AT_FDCWD,',
+  'converter','FAIL libc renameat2 dependency'),
+ ('converter_reserved_output','tools/genome_v2_convert.cpp',
+  'output.filename().string().starts_with(".genome_v2_convert.")', 'false',
+  'converter','FAIL reserved output refusal'),
+ ('converter_publication_diagnostic','tools/genome_v2_convert.cpp',
+  'if (published)\n            std::cerr', 'if (false)\n            std::cerr',
+  'converter','FAIL published directory sync diagnostic'),
 ]
 
 def main():
@@ -80,6 +96,20 @@ def main():
         run('generator.compile',['c++','-O1','-std=c++20','-ffp-contract=off','-I',str(ROOT/'src'),str(ROOT/'tools/gen_log_weight_table.cpp'),'-o',str(generator)],ROOT)
     def check(label,tree,target,mutated=False,match=None):
         if target=='header':cmd=['node','tests/genome_v2_header_tests.cjs']
+        elif target=='converter':
+            binaries=[]
+            for suffix, flags in [('', []), ('_no_rename', ['-DEVO_CONVERT_NO_RENAMEAT2=1'])]:
+                exe=work/(label+suffix+'.bin')
+                run(label+suffix+'.compile',['c++','-O1','-std=c++20','-ffp-contract=off',
+                    '-I',str(tree/'src'),*flags,str(tree/'tools/genome_v2_convert.cpp'),'-o',str(exe)],tree)
+                binaries.append(str(exe))
+            cmd=[sys.executable,str(tree/'tests/genome_v2_convert.py'),binaries[0],
+                 str(ROOT/'build_serial/evo_boids'),binaries[1]]
+        elif target=='config_compat':
+            exe=work/(label+'.bin')
+            run(label+'.compile',['c++','-O1','-std=c++20','-ffp-contract=off','-I',str(tree/'src'),
+                str(tree/'tests/genome_v2_config_compat.cpp'),'-o',str(exe)],tree)
+            cmd=[str(exe)]
         elif target=='midpoints':
             # Run the named midpoint assertion directly: the exhaustive codec
             # test also catches this defect at a legacy input before reaching
@@ -144,10 +174,6 @@ int main() {
         expected_count=1
         if count!=expected_count:raise SystemExit(f'{name}: anchor count {count}, wanted {expected_count}')
         source=source.replace(old,new)
-        if name=='policy_input_only_staging':
-            commit='    simConfig = nextSim;\n    oceanConfig = nextOcean;'
-            if source.count(commit)!=1: raise SystemExit(name+': publication anchor mismatch')
-            source=source.replace(commit,'    if (policyInput) {\n        simConfig = nextSim;\n        oceanConfig = nextOcean;\n    }')
         path.write_text(source)
         check(name,tree,target,True,match)
         shutil.rmtree(tree)

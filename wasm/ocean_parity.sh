@@ -241,6 +241,8 @@ bgbuild hydro_fixture_native g++ $CXXFLAGS ${NATIVE_CXXFLAGS:-} tools/ocean_hydr
 bgbuild hydro_fixture_wasm   em++ $CXXFLAGS $EMFLAGS tools/ocean_hydro_fixture.cpp -o "$OUT/ohf_wasm.js"
 # shellcheck disable=SC2086
 bgbuild hydro_reference     g++ $CXXFLAGS ${NATIVE_CXXFLAGS:-} tools/ocean_hydro_reference.cpp -o "$OUT/ohr_native"
+bgbuild hydro_assay_native g++ $CXXFLAGS ${NATIVE_CXXFLAGS:-} tools/ocean_hydro_assay.cpp -o "$OUT/oha_native"
+bgbuild hydro_assay_wasm em++ $CXXFLAGS $EMFLAGS tools/ocean_hydro_assay.cpp -o "$OUT/oha_wasm.js"
 wait
 BUILD_OK=1
 for l in "${EXPECT[@]}"; do   # a build that never wrote its rc (killed wrapper) fails the run
@@ -827,7 +829,7 @@ else
 fi
 # The Ocean's pre-cast check of int keys (ocean_config.hpp kSimConfigIntKeys)
 # must cover exactly the keys checkpoint::readConfig reads with intOr.
-RC_INT=$(sed -n '/^inline void readConfig/,/^}/p' src/core/checkpoint_io.hpp | grep -o 'intOr("[A-Za-z]*"' | sed 's/intOr("//;s/"//' | sort | tr '\n' ' ')
+RC_INT=$(sed -n '/inline bool readConfig(/,/^}/p' src/core/checkpoint_io.hpp | grep -o 'intOr("[A-Za-z]*"' | sed 's/intOr("//;s/"//' | sort | tr '\n' ' ')
 OC_INT=$(sed -n '/kSimConfigIntKeys\[\] = {/,/};/p' src/ocean/ocean_config.hpp | grep -o '"[A-Za-z]*"' | tr -d '"' | sort | tr '\n' ' ')
 if [ -n "$RC_INT" ] && [ "$RC_INT" = "$OC_INT" ]; then
     echo "== int keys: kSimConfigIntKeys == checkpoint::readConfig's intOr keys ($(echo "$OC_INT" | wc -w))"
@@ -836,7 +838,7 @@ else
 fi
 # And the bool-key check (kSimConfigBoolKeys, kOceanBoolKeys) exactly the keys
 # readConfig reads with boolOr and readOceanConfig with readBool.
-RC_BOOL=$(sed -n '/^inline void readConfig/,/^}/p' src/core/checkpoint_io.hpp | grep -o 'boolOr("[A-Za-z]*"' | sed 's/boolOr("//;s/"//' | sort | tr '\n' ' ')
+RC_BOOL=$(sed -n '/inline bool readConfig(/,/^}/p' src/core/checkpoint_io.hpp | grep -o 'boolOr("[A-Za-z]*"' | sed 's/boolOr("//;s/"//' | sort | tr '\n' ' ')
 OC_BOOL=$(sed -n '/kSimConfigBoolKeys\[\] = {/,/};/p' src/ocean/ocean_config.hpp | grep -o '"[A-Za-z]*"' | tr -d '"' | sort | tr '\n' ' ')
 RO_BOOL=$(sed -n '/^inline bool readOceanConfig/,/^}/p' src/ocean/ocean_config.hpp | grep -o 'readBool(o, "[A-Za-z]*"' | sed 's/.*"\([A-Za-z]*\)"/\1/' | sort | tr '\n' ' ')
 OO_BOOL=$(sed -n '/kOceanBoolKeys\[\] = {/,/};/p' src/ocean/ocean_config.hpp | grep -o '"[A-Za-z]*"' | tr -d '"' | sort | tr '\n' ' ')
@@ -1145,6 +1147,25 @@ if "$OUT/ohr_native" > "$OUT/hydro_reference.txt" 2>&1; then
 else
     echo "== offline reference FAILED:"; cat "$OUT/hydro_reference.txt"; FAILED=1
 fi
+# M2b1 PR 2: invariant-checked, every-substep mechanics and frozen calibration.
+for kind in step calibration; do
+    option=--fixture
+    fixture=tests/fixtures/ocean_hydro_step_fixture.json
+    if [ "$kind" = calibration ]; then
+        option=--calibration-fixture
+        fixture=tests/fixtures/ocean_hydro_calibration.json
+    fi
+    "$OUT/oha_native" "$option" > "$OUT/hydro_${kind}.native.json" 2> "$OUT/hydro_${kind}.native.log"; rsn=$?
+    $NODE "$OUT/oha_wasm.js" "$option" > "$OUT/hydro_${kind}.wasm.json" 2> "$OUT/hydro_${kind}.wasm.log"; rsw=$?
+    if [ "$rsn" = 0 ] && [ "$rsw" = 0 ] &&
+       cmp -s "$OUT/hydro_${kind}.native.json" "$OUT/hydro_${kind}.wasm.json" &&
+       cmp -s "$OUT/hydro_${kind}.native.json" "$fixture"; then
+        echo "== hydro $kind fixture: native == wasm == committed"
+    else
+        echo "== hydro $kind fixture FAILED (native $rsn wasm $rsw)"; FAILED=1
+    fi
+done
+
 
 # Separate opt-in checks never enter NAMES, the historical baseline matrix,
 # its twins, or the rebaseline writer. ONLY narrows this suite away as well.

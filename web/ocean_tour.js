@@ -18,8 +18,8 @@
     coachTimer = setInterval(function () {
       var t = (performance.now() - t0) / 1000, gen = p.readouts.summary ? p.readouts.summary[13] : 0;
       if (coachDone()) { clearInterval(coachTimer); return; }   /* Turbo used, or its card seen, meanwhile */
-      if (!(t >= 60 || (gen >= 1 && t >= 25)) || p.turboState !== "live" || p.openPop || p.statOpen || p.inspector.selectedId !== null || document.hidden ||
-          document.getElementById("guide") || p.drawerEl.classList.contains("open") || (p.readouts.dash() && /** @type {{ isOpen(): boolean }} */ (p.readouts.dash()).isOpen())) return;
+      if (!(t >= 60 || (gen >= 1 && t >= 25)) || p.turboState !== "live" || p.layers.openPop || p.layers.statOpen || p.inspector.selectedId !== null || document.hidden ||
+          document.getElementById("guide") || p.layers.drawerEl.classList.contains("open") || (p.readouts.dash() && /** @type {{ isOpen(): boolean }} */ (p.readouts.dash()).isOpen())) return;
       clearInterval(coachTimer);
       p.store(COACH_KEY, "1");
       p.el("coach").hidden = false;
@@ -108,7 +108,7 @@
             return "Pause and change speed; while paused, the step button moves one step at a time. <b>Turbo</b> " +
                    "runs this same world many times faster without drawing it, and hands it back exactly. Then the " +
                    "flashlight, <b>View</b> (how the tank looks: the light, the water, the fish colours) and the " +
-                   "tank button, which fits the whole tank back on screen. Nothing here replaces your world.";
+                   "corners, which fit the whole tank back on screen. Nothing here replaces your world.";
           } },
         { drawer: false, title: "Dashboards",
           target: function () { return h.rectOf("#dashbtn"); },
@@ -134,7 +134,7 @@
         { drawer: true, tab: "depth", scroll: "#f_kBuoy", place: h.drawerSides, title: "Your own settings",
           target: function () { return h.rectOf("#f_kBuoy"); },
           body: function () {
-            return "Change anything by hand: the depth physics here, waves, light and currents under Water (E1). " +
+            return "Change anything by hand: the depth physics here, waves, light and currents under Water. " +
                    (h.touch() ? "Tap" : "Hover over") + " a setting's name to see what it does. Changes wait for " +
                    "<b>Start</b>, at the bottom; settings marked <i>live</i> apply at once.";
           } },
@@ -163,7 +163,7 @@
     startTurbo: function () { if (p.M && p.turboState === "live") p.enterTurbo(); },
     /* the Turbo card's tour step (web/guide.js) asks this; Classic's page has its #turbo card instead */
     turboActive: function () { return p.turboState !== "live"; },
-    setDrawer: p.setDrawer,
+    setDrawer: p.layers.setDrawer,
     setSheetTab: p.setSheetTab,
     inspectSomeFish: function () {
       return p.engineCall(function () {
