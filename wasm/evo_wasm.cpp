@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cmath>
 #include <string>
+#include <limits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -131,6 +132,167 @@ void clampConfig(SimConfig& c) {
     if (c.predatorMinPopulation < 0) c.predatorMinPopulation = 0;
     if (c.predatorMinPopulation > 2000) c.predatorMinPopulation = 2000;
     if (c.predatorMaxPopulation < 0) c.predatorMaxPopulation = 0;
+}
+
+// Classic browser resource limits (UI/worker mirrors: renderer.js, worker.js).
+// Setting(s)                                           Safe upper limit
+// population, minPopulation                            20,000
+// predatorCount; loaded predatorMinPopulation           10,000
+// targetFood                                           100,000 (hard cap 200,000)
+// foodSpawnBase, foodSpawnAmp (absolute value)          100,000 (sum <= 200,000)
+// genomeMinLength, genomeMaxLength,
+//   genomeInitMin, genomeInitMax                         1,024
+// foodPatches, currentEddies                            10,000
+// foodPatchRadius (absolute value)                     10,000
+//   UI hint <= 240, randomizer <= 200; float ULP < 0.001 at this
+//   ceiling, below every positive integer span (init minimum 100; legacy 1).
+// Direct evo_init width/height/population use the integer Wasm ABI: JS
+// numbers wrap BEFORE this export runs. Callers must validate those arguments
+// first (renderer.js classicInit); do not call the raw export with unchecked JS.
+// reproWindow                                          1,000,000
+// width, height                                        4,096 each
+// spatial-grid cells                                   16,785,409 each
+// Individual ceilings leave headroom for vector growth and the MT module's
+// buffers. All current UI defaults, hints, presets and benchmark sizes fit.
+// No allocation or RNG is changed for accepted values. maxPopulation/predatorMaxPopulation are birth checks,
+// not allocations (0 remains unlimited). init/set still clamp the predator
+// floor to 2000; a loaded 2001 remains legal until an accepted setter clamps it.
+// Reject before readConfig's narrowing conversion and before World::init,
+// including legacy checkpoint init's throwaway food/patch/eddy allocations.
+struct ResourceLimit { const char* key; double upper; };
+constexpr ResourceLimit kResourceLimits[] = {
+    {"minPopulation", 20000},
+    {"targetFood", 100000},
+    {"foodSpawnBase", 100000},
+    {"foodSpawnAmp", 100000},
+    {"predatorCount", 10000},
+    {"predatorMinPopulation", 10000},
+    {"genomeMinLength", 1024},
+    {"genomeMaxLength", 1024},
+    {"genomeInitMin", 1024},
+    {"genomeInitMax", 1024},
+    {"foodPatches", 10000},
+    {"foodPatchRadius", 10000},
+    {"currentEddies", 10000},
+    {"reproWindow", 1000000},
+};
+bool resourceValue(const char* key, double value, double upper) {
+    if (!std::isfinite(value) || ((std::strncmp(key, "foodSpawn", 9) == 0 || std::strcmp(key, "foodPatchRadius") == 0) ? std::abs(value) : value) > upper) {
+        g_error = std::string(key) + " has a safe limit of " + std::to_string((int)upper);
+        return false;
+    }
+    if (std::strcmp(key, "targetFood") == 0 && value < -1073741824.0) {
+        g_error = "targetFood would overflow the signed food cap (targetFood * 2)";
+        return false;
+    }
+    if (std::strncmp(key, "genome", 6) == 0 && value < 0) {
+        g_error = std::string(key) + " must be 0 or more";
+        return false;
+    }
+    return true;
+}
+// Guard every JSON integer before readConfig/intOr can narrow it. In-range
+// fractions retain the existing truncation; schema-specific validation still
+// belongs to the existing reader (including format-3 preflight).
+bool rawInteger(const char* key, const jsonm::Value& v) {
+    if (v.type != jsonm::Value::Type::Number) return true; // intOr keeps its existing fallback
+    const double narrowed = std::trunc(v.num); // truncation itself is defined for every double
+    if (!std::isfinite(narrowed) ||
+        narrowed < std::numeric_limits<int>::min() || narrowed > std::numeric_limits<int>::max()) {
+        g_error = std::string(key) + " must be finite and in int range";
+        return false;
+    }
+    return true;
+}
+bool resourceConfig(const jsonm::Value& root, bool loading = false) {
+    const auto* c = root.find("config");
+    if (!c || !c->isObject()) return true; // existing parser owns schema errors
+    for (const auto& kv : c->obj) {
+        if (c->find(kv.first.c_str()) != &kv.second) continue; // readConfig uses the first member
+        const auto& v = kv.second;
+        const bool integer = checkpoint::configIntegerKey(kv.first);
+        if (integer && !rawInteger(kv.first.c_str(), v)) return false;
+        for (const auto& limit : kResourceLimits) {
+            if (kv.first != limit.key) continue;
+            if (!loading && kv.first == "predatorMinPopulation") continue; // init/set clamp to 2000
+            if (v.type != jsonm::Value::Type::Number) continue;
+            // Apply resource bounds to the converted value, as readConfig
+            // and main do; rawInteger has already made this cast safe.
+            if (!resourceValue(limit.key, integer ? (int)v.num : v.num, limit.upper)) return false;
+        }
+    }
+    return true;
+}
+bool resourceGeometry(int width, int height, float perception) {
+    if (!resourceValue("width", width, 4096) || !resourceValue("height", height, 4096)) return false;
+    // Match SpatialGrid's float arithmetic, but check before its int casts or
+    // products. Init clamps perception to 1; loads retain their saved value.
+    const float inv = 1.0f / perception;
+    const double cols = std::trunc(width * inv) + 1, rows = std::trunc(height * inv) + 1;
+    if (!(cols >= 1 && rows >= 1 && cols * rows <= 16785409)) {
+        g_error = "perceptionRadius/world size exceeds the safe limit of 16785409 spatial-grid cells";
+        return false;
+    }
+    return true;
+}
+
+// Classic-only preflight for the legacy reader's unchecked numeric casts.
+// Test the truncated number: fractional metadata keeps intOr/llOr semantics.
+// Powers of two are exclusive upper bounds (LLONG_MAX rounds up as a double).
+bool legacyNumber(const jsonm::Value& v, const std::string& key, double low, double high) {
+    if (v.type != jsonm::Value::Type::Number) return true;
+    const double n = std::trunc(v.num);
+    if (std::isfinite(n) && n >= low && n < high) return true;
+    g_error = key + " cannot be converted to its checkpoint integer type";
+    return false;
+}
+bool checkpointNumbers(const jsonm::Value& root) {
+    const auto* version = root.find("formatVersion");
+    const bool legacy = version && version->type == jsonm::Value::Type::Number &&
+                        (version->num == 1 || version->num == 2);
+    auto scalar = [&](const jsonm::Value* obj, const char* key, double low, double high) {
+        const auto* v = obj ? obj->find(key) : nullptr;
+        return !v || legacyNumber(*v, key, low, high);
+    };
+    if (legacy) {
+        const auto* world = root.find("world");
+        for (const char* key : {"frame", "nextId"})
+            if (!scalar(world, key, 0, 0x1p64)) return false;
+        if (version->num == 2 && !scalar(world, "nextPredatorId", 0, 0x1p64)) return false;
+        const auto* counters = root.find("counters");
+        for (const char* key : {"totalBirths", "totalGraceBirths", "totalSoftBirths", "totalDeaths",
+             "totalDeathsPredation", "totalDeathsStarvation", "totalDeathsAge", "totalPredatorBirths",
+             "totalPredatorDeathsStarvation", "totalPredatorDeathsAge", "totalPredatorReseeds",
+             "totalDeathsLogged", "clusterStride", "totalBirthsLogged", "reproStride"})
+            if (!scalar(counters, key, -0x1p63, 0x1p63)) return false;
+        for (const char* group : {"creatures", "predators", "food", "signals"}) {
+            const auto* obj = root.find(group);
+            if (std::strcmp(group, "signals") != 0 && !scalar(obj, "count", -0x1p63, 0x1p63)) return false;
+            const bool creature = std::strcmp(group, "creatures") == 0;
+            const bool brain = std::strcmp(group, "predators") == 0 && version->num == 2;
+            if (creature || brain) {
+                for (const char* key : creature ? std::initializer_list<const char*>{"neuronsPerCreature", "bodyLen"}
+                                               : std::initializer_list<const char*>{"sensorSet", "neuronsPerPredator"})
+                    if (!scalar(obj, key, -0x1p31, 0x1p31)) return false;
+            }
+            // Only the effective arrays consumed by readInts; float columns
+            // and ignored object members retain their old treatment.
+            const auto keys = creature ? std::initializer_list<const char*>{"alive", "generation", "id", "lineageId", "genomeLengths", "genes"}
+                            : brain ? std::initializer_list<const char*>{"alive", "generation", "id", "lineageId", "genomeLengths", "genes", "parentId", "captures", "sourceId", "virtualBuds"}
+                            : std::strcmp(group, "predators") == 0 ? std::initializer_list<const char*>{"alive", "generation"}
+                            : std::strcmp(group, "food") == 0 ? std::initializer_list<const char*>{"alive"}
+                            : std::initializer_list<const char*>{"rle"};
+            for (const char* key : keys) {
+                const auto* array = obj ? obj->find(key) : nullptr;
+                if (!array || !array->isArray()) continue;
+                for (const auto& v : array->arr) {
+                    if (v.type != jsonm::Value::Type::Number) break; // readInts stops here too
+                    if (!legacyNumber(v, std::string(group) + "." + key, -0x1p63, 0x1p63)) return false;
+                }
+            }
+        }
+    }
+    return true;
 }
 
 // ---- Dashboard recorder ------------------------------------------------------
@@ -385,6 +547,7 @@ EVO_EXPORT int evo_init(unsigned seed, int width, int height, int population,
             g_error = "config parse error: " + err;
             return 0;
         }
+        if (!resourceConfig(root)) return 0;
         if (!checkpoint::readConfig(root, cfg, g_error, [](SimConfig& staged) {
             if (staged.genomeVersion == 1) clampConfig(staged);
         })) return 0;
@@ -393,6 +556,7 @@ EVO_EXPORT int evo_init(unsigned seed, int width, int height, int population,
         if (const char* why = brainPolicyConfigError(cfg)) { g_error = why; return 0; }
     }
     clampConfig(cfg);
+    if (!resourceValue("population", population, 20000) || !resourceGeometry(width, height, cfg.perceptionRadius)) return 0;
     if (width < 100 || height < 100 || population < 0) {
         g_error = "bad world dimensions or population";
         return 0;
@@ -498,6 +662,14 @@ EVO_EXPORT int evo_set_param(const char* name, double value) {
         g_error = std::string(name) + " must be finite and >= 0";
         return 0;
     }
+    // The setter historically truncates fractions; retain that conversion,
+    // but refuse values that cannot be represented before formatting/casting.
+    if (checkpoint::configIntegerKey(name) && value > std::numeric_limits<int>::max()) {
+        g_error = std::string(name) + " is outside int range";
+        return 0;
+    }
+    for (const auto& limit : kResourceLimits)
+        if (std::strcmp(name, "predatorMinPopulation") != 0 && std::strcmp(name, limit.key) == 0 && !resourceValue(name, checkpoint::configIntegerKey(name) ? (int)value : value, limit.upper)) return 0;
     // Route through the checkpoint config reader so the field mapping (and the
     // int/float typing) is the one place that already defines it.
     char num[40];
@@ -506,6 +678,10 @@ EVO_EXPORT int evo_set_param(const char* name, double value) {
     jsonm::Value root;
     std::string err;
     if (!jsonm::Parser::parse(json, root, err)) { g_error = "internal: " + err; return 0; }
+    if (!resourceConfig(root)) {
+        g_error = std::string(name) + " after %.9g formatting: " + g_error;
+        return 0;
+    }
     SimConfig cfg = g_world->cfg;
     if (!checkpoint::readConfig(root, cfg, g_error, [](SimConfig& staged) {
             if (staged.genomeVersion == 1) clampConfig(staged);
@@ -897,8 +1073,25 @@ EVO_EXPORT const char* evo_checkpoint() {
 EVO_EXPORT int evo_load_checkpoint(const char* json) {
     g_error.clear();
     if (!json || !json[0]) { g_error = "empty checkpoint"; return 0; }
-    World* w = new World();
     std::string err;
+    { // Release preflight's parsed payload before the loader parses the world.
+        jsonm::Value root;
+        if (!jsonm::Parser::parse(json, root, err)) { g_error = "checkpoint load error: " + err; return 0; }
+        if (!resourceConfig(root, true)) return 0;
+        const auto* geometry = root.find("world");
+        if (geometry) {
+            for (const char* key : {"width", "height"}) {
+                const auto* v = geometry->find(key);
+                if (v && (!rawInteger(key, *v) ||
+                          (v->type == jsonm::Value::Type::Number && !resourceValue(key, (int)v->num, 4096)))) return 0;
+            }
+        }
+        SimConfig cfg;
+        if (!checkpoint::readConfig(root, cfg, g_error)) return 0;
+        if (geometry && !resourceGeometry(geometry->intOr("width", 0), geometry->intOr("height", 0), cfg.perceptionRadius)) return 0;
+        if (!checkpointNumbers(root)) return 0;
+    }
+    World* w = new World();
     if (!checkpoint::deserialize(json, *w, err)) {
         delete w;
         g_error = "checkpoint load error: " + err;
