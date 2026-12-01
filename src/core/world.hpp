@@ -195,8 +195,17 @@ public:
     // (a patch radius larger than the world, a long probe) stay correct; every
     // step is an exact float add/sub, so this is portable bit-for-bit.
     static float wrapCoord(float v, float span) {
-        while (v < 0.0f) v += span;
-        while (v >= span) v -= span;
+        // Keep every progressing add/sub exactly as before. At large finite
+        // magnitudes rounding can make a step equal its input forever. Only
+        // that stalled case uses remainder; Ocean has its own wrapCoord.
+        while (v < 0.0f) {
+            const float next = v + span;
+            v = next == v ? std::fmod(v, span) : next;
+        }
+        while (v >= span) {
+            const float next = v - span;
+            v = next == v ? std::fmod(v, span) : next;
+        }
         return v;
     }
 

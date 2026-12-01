@@ -1513,7 +1513,7 @@ async function followupMissingAssets() {
      "failure screen names EVO_ASSETS", G.el("splashstate").textContent);
 }
 const resourceLimits = { population: 20000, minPopulation: 20000, targetFood: 100000,
-  foodSpawnBase: 100000, foodSpawnAmp: 100000, predatorCount: 10000, predatorMinPopulation: 10000,
+  foodSpawnBase: 100000, foodSpawnAmp: 100000, predatorCount: 10000,
   genomeMinLength: 1024, genomeMaxLength: 1024, genomeInitMin: 1024, genomeInitMax: 1024,
   foodPatches: 10000, foodPatchRadius: 10000, currentEddies: 10000, reproWindow: 1000000 };
 const cstr = (M, str, fn) => { const n = M.lengthBytesUTF8(str) + 1, p = M._malloc(n); M.stringToUTF8(str, p, n); try { return fn(p); } finally { M._free(p); } };
@@ -1581,7 +1581,7 @@ async function followupLimits() {
     // Setup-only values refuse without calling init (and keep the old run).
     const init = box.M._evo_init; let inits = 0;
     box.M._evo_init = () => { inits++; return 0; };
-    for (const [id, limit] of [["population", 20000], ["predators", 10000], ["foodPatches", 10000], ["adv_genomeInitMin", 1024], ["adv_genomeInitMax", 1024], ["adv_genomeMinLength", 1024], ["adv_genomeMaxLength", 1024], ["adv_currentEddies", 10000], ["adv_foodPatchRadius", 10000], ["adv_predatorMinPopulation", 10000]]) {
+    for (const [id, limit] of [["population", 20000], ["predators", 10000], ["foodPatches", 10000], ["adv_genomeInitMin", 1024], ["adv_genomeInitMax", 1024], ["adv_genomeMinLength", 1024], ["adv_genomeMaxLength", 1024], ["adv_currentEddies", 10000], ["adv_foodPatchRadius", 10000]]) {
       const was = el(id).value; el(id).value = String(limit + 1); G.fire(el(id), "input"); el("restart").click(); G.settle();
       if (G.asked()) { el("startconfirm").click(); G.settle(); }
       ok(inits === 0 && G.said().includes("safe limit of " + limit), id + ": setup refuses before engine and names limit", G.said());
@@ -1612,7 +1612,7 @@ async function followupRawNumbers() {
     ["world", "width", 1e300], ["world", "width", -1e300], ["world", "height", 1e300],
     ["world", "width", "NaN"], ["world", "height", "Infinity"], ["world", "width", "-Infinity"],
     ["world", "width", 2147483648], ["world", "height", -2147483649],
-    ["config", "minPopulation", -1e300], ["config", "minPopulation", -1], ["config", "targetFood", -1],
+    ["config", "minPopulation", -1e300],
     ["config", "maxPopulation", 1e300], ["config", "maxNeighbors", -1e300], ["config", "currentMode", 2147483648],
     ["config", "reproMinCluster", "NaN"], ["config", "hiddenNeurons", 1e300],
     ["config", "foodPatchRadius", 10001],
@@ -1620,7 +1620,7 @@ async function followupRawNumbers() {
   for (const format of [3, legacy.formatVersion]) for (const [group, key, value] of cases) {
     const cp = structuredClone(format === 3 ? policy : legacy); cp[group][key] = value;
     const r = cstr(M, JSON.stringify(cp).replace(/"(NaN|-?Infinity)"/g, "$1"), (p) => M._evo_load_checkpoint(p)), err = M.UTF8ToString(M._evo_last_error());
-    ok(r === 0 && err.includes(key) && /finite|int range|0 or more|safe limit/.test(err) && M.UTF8ToString(M._evo_checkpoint()) === before,
+    ok(r === 0 && err.includes(key) && (key === "foodPatchRadius" ? err === "foodPatchRadius has a safe limit of 10000" : err === key + " must be finite and in int range") && M.UTF8ToString(M._evo_checkpoint()) === before,
        "format " + format + " " + group + "." + key + "=" + value + ": clean raw refusal, world kept", [r, err]);
     M._evo_init(42, 100, 100, 1, 0);
   }
@@ -1648,7 +1648,7 @@ async function followupRawNumbers() {
     .match(/inline bool configIntegerKey[\s\S]*?keys\[\] = \{([^}]+)\}/)[1].match(/"[^"]+"/g).map((k) => JSON.parse(k));
   for (const key of ints) for (const value of [1e300, -1e300, "NaN", "Infinity", "-Infinity", 2147483648, -2147483649]) {
     const r = cstr(M, JSON.stringify({[key]:value}).replace(/"(NaN|-?Infinity)"/g, "$1"), (p) => M._evo_init(42, 100, 100, 0, p));
-    ok(r === 0 && M.UTF8ToString(M._evo_last_error()).includes(key) && M.UTF8ToString(M._evo_checkpoint()) === before,
+    ok(r === 0 && M.UTF8ToString(M._evo_last_error()) === key + " must be finite and in int range" && M.UTF8ToString(M._evo_checkpoint()) === before,
        "init " + key + "=" + value + ": refuses raw integer, world kept");
     M._evo_init(42, 100, 100, 1, 0); // isolate expected old-module failures
   }
@@ -1668,7 +1668,7 @@ async function followupInitBoundary() {
   ok(/safe limit of 1000000/.test(problem("reproWindow", 1000001, true)), "setup reproWindow 1000001 refused by page validator (no form control)");
   for (const v of [NaN, Infinity, -Infinity]) ok(!!problem("population", v, true), "resourceProblem refuses non-finite population " + v);
   const source = read("renderer.js").match(/  function classicInit\([\s\S]*?\n  }/);
-  const init = source && vm.runInNewContext("(" + source[0].trim() + ")");
+  const init = source && vm.runInNewContext("var classicInitError = ''; (" + source[0].trim() + ")");
   for (const index of [1, 2, 3]) for (const value of [4294967297, NaN, Infinity, -Infinity, -1, 20001, 1.5, -4294967000]) {
     if (index === 3 && value === 1.5) continue;
     const args = [42, 1920, 1080, 1, 0]; args[index] = value; let calls = 0;
@@ -1701,6 +1701,162 @@ async function followupInitBoundary() {
        "refused Restart population " + value + " keeps displayed and engine geometry at 100x100");
   }
 }
+async function round5Compatibility() {
+  section("12. Round 5: effective members, safe negatives, narrowing, and stalled wrapping");
+  const M = await mkClassic();
+  const init = (cfg) => cstr(M, typeof cfg === "string" ? cfg : JSON.stringify(cfg), (p) => M._evo_init(42,100,100,1,p));
+  const save = () => M.UTF8ToString(M._evo_checkpoint());
+  const load = (cp) => cstr(M, typeof cp === "string" ? cp : JSON.stringify(cp), (p) => M._evo_load_checkpoint(p));
+  const pageSource = read("renderer.js");
+  const problem = vm.runInNewContext(pageSource.match(/  var RESOURCE_LIMITS = \{[\s\S]*?\n  };/)[0] +
+    pageSource.match(/  var INT_KEYS = \{[\s\S]*?};/)[0] + pageSource.match(/  function resourceProblem\([\s\S]*?\n  }/)[0] + ";resourceProblem");
+  const helper = vm.runInNewContext("var classicInitError = '';" + pageSource.match(/  function classicInit\([\s\S]*?\n  }/)[0] + ";({init:classicInit,error:()=>classicInitError})");
+  ok(helper.init({},42,Infinity,100,1,0) === 0 && /width.*finite/.test(helper.error()), "classicInit sets its own refusal error");
+  for (const key of ["minPopulation", "predatorMinPopulation", "targetFood", "predatorCount", "foodPatches", "currentEddies", "reproWindow"]) {
+    ok(problem(key,-1,true) === "", "negative setup " + key + " retains main acceptance");
+    ok(init({[key]:-1}) === 1 && configOf(M)[key] === (key === "predatorMinPopulation" ? 0 : -1), "negative init " + key + " keeps main result");
+    init({}); const cp = JSON.parse(save()); cp.config[key] = -1;
+    ok(load(cp) === 1 && configOf(M)[key] === -1, "negative legacy " + key + " keeps main result");
+    init({weightMutationMode:"saturating"}); const policy = JSON.parse(save()); policy.config[key] = -1;
+    const accepted = !["targetFood", "predatorCount", "foodPatches", "currentEddies"].includes(key);
+    ok(load(policy) === +accepted && (!accepted || configOf(M)[key] === -1), "negative format 3 " + key + " retains main preflight");
+  }
+  for (const [key,value] of [["maxPopulation",2147483647.75],["maxPopulation",-2147483648.75],["minPopulation",-2147483648.75]]) {
+    ok(init({[key]:value}) === 1 && configOf(M)[key] === Math.trunc(value), "defined boundary-fraction conversion " + key + "=" + value);
+  }
+  ok(init({targetFood:-1073741825}) === 0 && /overflow.*targetFood \* 2/.test(M.UTF8ToString(M._evo_last_error())), "negative targetFood cap refuses signed multiplication overflow");
+  ok(init({targetFood:-1073741824}) === 1, "negative targetFood signed-product boundary remains accepted");
+  for (const first of [0,null]) {
+    init({targetFood:first}); const expected = save();
+    ok(init('{"targetFood":'+first+',"targetFood":100001}') === 1 && save() === expected,
+       "ignored duplicate after " + first + " retains exact checkpoint");
+    init({}); const cp = save().replace(/"targetFood":\d+/, '"targetFood":'+first);
+    ok(load(cp) === 1, "legacy effective duplicate control loads"); const restored = save();
+    ok(load(cp.replace(/"targetFood":(?:null|0)/, '"targetFood":'+first+',"targetFood":100001')) === 1 && save() === restored,
+       "legacy ignored duplicate after " + first + " retains exact checkpoint");
+  }
+  for (const text of ['{"targetFood":100001,"targetFood":0}', '{"maxPopulation":1e300,"maxPopulation":0}'])
+    ok(init(text) === 0, "bad effective first member refused: " + text);
+  for (const n of [2001,10001,1e9]) {
+    ok(init({predatorMinPopulation:n}) === 1 && configOf(M).predatorMinPopulation === 2000, "init predator floor " + n + " clamps as main");
+    init({}); ok(cstr(M,"predatorMinPopulation",p=>M._evo_set_param(p,n)) === 1 && configOf(M).predatorMinPopulation === 2000,
+                 "setter predator floor " + n + " clamps as main");
+  }
+  for (const value of [2147483646,2147483647]) {
+    init({}); ok(cstr(M,"maxPopulation",p=>M._evo_set_param(p,value)) === 0 && /after %\.9g formatting/.test(M.UTF8ToString(M._evo_last_error())),
+                 "in-range setter " + value + " explains formatting overflow");
+  }
+  init({});
+  ok(cstr(M,"maxPopulation",p=>M._evo_set_param(p,2147483645)) === 1 && configOf(M).maxPopulation === 2147483640,
+     "in-range setter 2147483645 ties down to main's safe formatted 2147483640");
+  const page = read("renderer.js");
+  const mirror = vm.runInNewContext(page.match(/  var INT_KEYS = \{[\s\S]*?};/)[0] +
+    page.match(/  function proposedConfig\([\s\S]*?\n  }/)[0] + ";proposedConfig", {Module:M});
+  for (const [label,cfg] of [
+    ["integer truncation",{minPopulation:.75,targetFood:.9}],
+    ["float32 conversion",{minSpeed:1.50000006,maxSpeed:4.1}],
+    ["speed swap",{minSpeed:200,maxSpeed:150}],
+    ["perception clamp",{perceptionRadius:.5}],
+    ["neighbor clamp",{maxNeighbors:100}],
+    ["predator floor clamp",{predatorMinPopulation:10001}],
+    ["negative floor clamp",{predatorMinPopulation:-1,predatorMaxPopulation:-1}],
+    ["genome swaps",{genomeMinLength:100,genomeMaxLength:80,genomeInitMin:120,genomeInitMax:90}]
+  ]) {
+    const proposed = mirror(cfg);
+    ok(init(cfg) === 1 && Object.keys(proposed).every(k=>typeof proposed[k] === "number" ? Object.is(Math.fround(proposed[k]),Math.fround(configOf(M)[k])) : Object.is(proposed[k],configOf(M)[k])),
+       "Restart effective-config table: " + label + " mirrors the real init");
+  }
+  for (const radius of [-10001,-10000]) {
+    const accepted = radius === -10000;
+    ok(init({foodPatchRadius:radius}) === +accepted, "negative radius init " + radius);
+    for (const mode of ["legacy","saturating"]) {
+      init(mode === "legacy" ? {} : {weightMutationMode:mode}); const cp = JSON.parse(save()); cp.config.foodPatchRadius = radius;
+      ok(load(cp) === +accepted, "negative radius checkpoint " + mode + " " + radius);
+    }
+    const source = read("renderer.js");
+    const problem = vm.runInNewContext(source.match(/  var RESOURCE_LIMITS = \{[\s\S]*?\n  };/)[0] +
+      source.match(/  var INT_KEYS = \{[\s\S]*?};/)[0] + source.match(/  function resourceProblem\([\s\S]*?\n  }/)[0] + ";resourceProblem");
+    ok(!problem("foodPatchRadius",radius,true) === accepted, "negative radius setup " + radius);
+    const got = [], W = makeWorker(m=>got.push(m)); init({}); W.send({cmd:"start",checkpoint:save()}); await until(()=>W.ctx.running,"radius worker");
+    let called = 0; W.ctx.Module._evo_set_param = () => { called++; return 1; };
+    W.send({cmd:"set",key:"foodPatchRadius",value:radius});
+    const reply = got.filter(m=>m.type === "set").pop();
+    ok(reply && !!reply.ok === accepted && called === +accepted, "negative radius worker " + radius + " reaches setter only within ceiling");
+    W.ctx.running = false;
+  }
+  for (const mode of ["legacy","saturating","brain"]) {
+    init(mode === "legacy" ? {} : mode === "brain" ? {predatorBrain:true,predatorCount:1} : {weightMutationMode:mode});
+    const cp = JSON.parse(save());
+    for (const [group,key] of [["world","frame"],["world","nextId"],["creatures","count"],["food","count"],["predators","count"],
+                              ["creatures","neuronsPerCreature"],["creatures","bodyLen"],["counters","totalBirths"],
+                              ...(mode === "brain" ? [["world","nextPredatorId"],["predators","sensorSet"],["predators","neuronsPerPredator"]] : [])]) {
+      for (const value of [1e300,-1e300,"NaN","Infinity"]) {
+        const bad = structuredClone(cp); bad[group][key] = value;
+        ok(load(JSON.stringify(bad).replace(/"(NaN|Infinity)"/g,"$1")) === 0 && (mode === "saturating" || /checkpoint integer type/.test(M.UTF8ToString(M._evo_last_error()))),
+           mode + " raw metadata " + group + "." + key + "=" + value + " refused before conversion");
+      }
+    }
+    if (mode !== "saturating") {
+      const fractional = structuredClone(cp);
+      for (const key of ["frame","nextId"]) fractional.world[key] += .75;
+      for (const group of ["food","creatures","predators"]) fractional[group].count += .75;
+      fractional.creatures.neuronsPerCreature += .75; fractional.creatures.bodyLen += .75;
+      fractional.counters.totalBirths += .75;
+      ok(load(cp) === 1, mode + " metadata control loads"); const expected = save();
+      ok(load(fractional) === 1 && save() === expected, mode + " fractional metadata truncates to identical bytes");
+      for (const group of ["creatures","food",...(mode === "brain" ? ["predators"] : [])]) {
+        const huge = structuredClone(cp), key = group === "food" ? "x" : "posX"; huge[group][key][0] = 1e30;
+        // Load only: main accepts this state. Stepping it reaches pre-existing
+        // out-of-range integer conversions; the main-byte probe covers loads.
+        ok(load(huge) === 1 && JSON.parse(save())[group][key][0] === 1.00000002e30,
+           mode + " " + group + " huge position loads with main's serialized float");
+      }
+    }
+  }
+  // All position checks are acceptance checks, matching main's load-only
+  // contract (checkpoint_v3_validation also requires the float endpoints).
+  for (const [mode,cfg] of [["legacy",{}],["brain",{predatorBrain:true}],
+                            ["format3",{weightMutationMode:"saturating"}],
+                            ["format3brain",{weightMutationMode:"saturating",predatorBrain:true}]]) {
+    for (const toroidal of [false,true]) {
+      init({...cfg,toroidal,predatorCount:1}); const cp = JSON.parse(save());
+      for (const group of ["creatures","food","predators"]) for (const axis of ["x","y"]) {
+        const key = group === "food" ? axis : axis === "x" ? "posX" : "posY";
+        for (const value of [3.4028234663852886e38,-3.4028234663852886e38,1e30,-1e30,1e20,-1e20]) {
+          const huge = structuredClone(cp); huge[group][key][0] = value;
+          // Main writes floats with %.9g; the extended probe compares the
+          // whole resulting checkpoint byte for byte against main 18e1006.
+          const expected = Number(Math.fround(value).toPrecision(9));
+          ok(load(huge) === 1 && JSON.parse(save())[group][key][0] === expected,
+             mode + " " + (toroidal ? "toroidal " : "walls ") + group + "." + key + " load-only " + value + " retains main's bytes");
+        }
+      }
+    }
+  }
+  init({predatorCount:1});
+  const arrayControl = JSON.parse(save());
+  for (const [group,key] of [["creatures","id"],["predators","alive"],["signals","rle"]]) {
+    const bad = structuredClone(arrayControl); bad[group][key][0] = 1e300;
+    ok(load(bad) === 0 && /checkpoint integer type/.test(M.UTF8ToString(M._evo_last_error())),
+       "legacy readInts " + group + "." + key + " refuses before narrowing");
+  }
+  ok(load(arrayControl) === 1, "legacy ignored-array control loads"); const arrayExpected = save();
+  const ignored = structuredClone(arrayControl); ignored.signals.rle = [null,1e300]; ignored.creatures.parentId = [1e300];
+  ok(load(ignored) === 1 && save() === arrayExpected, "ignored legacy fields and readInts tail after nonnumber retain exact bytes");
+  // Avoid deliberately hanging the old module in the negative control. The
+  // runtime checks below exercise both signs when its source has the fallback.
+  const fallback = fs.readFileSync(path.join(__dirname,"../src/core/world.hpp"),"utf8").includes("next == v ? std::fmod(v, span)");
+  ok(fallback, "stalled-only wrap fallback present (old loop would hang)");
+  for (const mode of ["legacy","saturating"]) for (const x of [1e20,-1e30,100000]) {
+    init({...(mode === "legacy" ? {} : {weightMutationMode:mode}),toroidal:true,foodPatches:1,targetFood:2,foodSpawnBase:2,foodSpawnAmp:0,minPopulation:0});
+    const cp = JSON.parse(save()); cp.foodPatchCenters = [x,50];
+    ok(load(cp) === 1, mode + " patch centre " + x + " accepted");
+    if (fallback || x === 100000) {
+      M._evo_step(1);
+      ok(Number.isFinite(JSON.parse(save()).food.x.at(-1)), mode + " patch centre " + x + " step completes with finite food");
+    }
+  }
+}
 async function followupCi() {
   section("11f. CI web-ui includes the real safety suite");
   const ci = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "ci.yml"), "utf8");
@@ -1721,7 +1877,7 @@ async function followupCi() {
                    reviewTweakFlag, reviewAuthoritativeRevert, reviewNestedFence, reviewWorkerFatal, reviewNoSilentClamps,
                    reviewTurboStartThrows, reviewFirstDraw, reviewSeedKept,
                    reviewStaleAfterRefusal, reviewResetWords, reviewBootFence, reviewFallbackTrap, reviewRefusedOnTheWay,
-                   reviewP3Round6, followupBurst, followupReadDebt, followupSpeedWords, followupBoot3d, followupMissingAssets, followupLimits, followupRawNumbers, followupInitBoundary, followupCi]) await run(t.name, t);
+                   reviewP3Round6, followupBurst, followupReadDebt, followupSpeedWords, followupBoot3d, followupMissingAssets, followupLimits, followupRawNumbers, followupInitBoundary, followupCi, round5Compatibility]) await run(t.name, t);
   ok(escaped.length === 0, "nothing escaped to node in the whole run (no unhandled rejection, no uncaught exception)", escaped.slice(0, 3));
   for (const w of workers) w.terminate();
   console.log((fails ? "FAILED " + fails + " of " : "all ") + checks + " checks" + (fails ? "" : " passed"));

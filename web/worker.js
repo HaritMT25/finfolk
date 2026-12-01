@@ -60,7 +60,7 @@ var lastStats = 0;
 var recEvery = 60, recCulled = 0;
 var rec = [[], [], []]; /* recorder output not yet posted: Float64Array pieces per stream */
 /* Classic resource ceilings, mirrored by wasm/evo_wasm.cpp and renderer.js.
- * population / minPopulation: 20000; predatorCount / predatorMinPopulation: 10000
+ * population / minPopulation: 20000; predatorCount: 10000 (loaded floor: shim only)
  * targetFood / foodSpawnBase / foodSpawnAmp: 100000 (food cap: 200000)
  * genomeMinLength / genomeMaxLength / genomeInitMin / genomeInitMax: 1024
  * foodPatchRadius: magnitude <= 10000 (UI hint <= 240, randomizer <= 200).
@@ -75,7 +75,7 @@ var rec = [[], [], []]; /* recorder output not yet posted: Float64Array pieces p
  * Genome lengths whose integer conversion is negative cannot be reserved.
  */
 var RESOURCE_LIMITS = {
-  population: 20000, minPopulation: 20000, predatorCount: 10000, predatorMinPopulation: 10000,
+  population: 20000, minPopulation: 20000, predatorCount: 10000,
   targetFood: 100000, foodSpawnBase: 100000, foodSpawnAmp: 100000,
   genomeMinLength: 1024, genomeMaxLength: 1024, genomeInitMin: 1024, genomeInitMax: 1024,
   foodPatches: 10000, foodPatchRadius: 10000, currentEddies: 10000, reproWindow: 1000000

@@ -670,7 +670,7 @@
     return /^50*$/.test(d.slice(9, 17)) && d.length >= 17;
   }
   /* Classic resource ceilings, mirrored by wasm/evo_wasm.cpp and worker.js.
-   * population / minPopulation: 20000; predatorCount / predatorMinPopulation: 10000
+   * population / minPopulation: 20000; predatorCount: 10000 (loaded floor: shim only)
    * targetFood / foodSpawnBase / foodSpawnAmp: 100000 (food cap: 200000)
    * genomeMinLength / genomeMaxLength / genomeInitMin / genomeInitMax: 1024
    * foodPatchRadius: magnitude <= 10000 (UI hint <= 240, randomizer <= 200).
@@ -685,7 +685,7 @@
    * Genome lengths whose integer conversion is negative cannot be reserved.
    */
   var RESOURCE_LIMITS = {
-    population: 20000, minPopulation: 20000, predatorCount: 10000, predatorMinPopulation: 10000,
+    population: 20000, minPopulation: 20000, predatorCount: 10000,
     targetFood: 100000, foodSpawnBase: 100000, foodSpawnAmp: 100000,
     genomeMinLength: 1024, genomeMaxLength: 1024, genomeInitMin: 1024, genomeInitMax: 1024,
     foodPatches: 10000, foodPatchRadius: 10000, currentEddies: 10000, reproWindow: 1000000
@@ -696,15 +696,20 @@
     if (k === "foodPatchRadius" && !Number.isFinite(v)) return "must be finite";
     var converted = integer ? Math.trunc(v) : v;
     if (RESOURCE_LIMITS[k] && ((/^foodSpawn/.test(k) || k === "foodPatchRadius") ? Math.abs(converted) : converted) > RESOURCE_LIMITS[k]) return "has a safe limit of " + RESOURCE_LIMITS[k];
-    if ((setup || /^genome/.test(k)) && RESOURCE_LIMITS[k] && !/^foodSpawn/.test(k) && k !== "foodPatchRadius" && converted < 0) return "must be 0 or more";
+    if ((/^genome/.test(k) || k === "population") && RESOURCE_LIMITS[k] && !/^foodSpawn/.test(k) && k !== "foodPatchRadius" && converted < 0) return "must be 0 or more";
     return "";
   }
   // All JS calls to the integer Wasm init ABI pass here before it can wrap.
+  var classicInitError = "";
   function classicInit(module, seed, width, height, population, ptr) {
+    classicInitError = "";
     var args = [width, height, population], upper = [4096, 4096, 20000];
     for (var i = 0; i < args.length; i++) {
       if (!Number.isFinite(args[i]) || args[i] < -2147483648 || args[i] > 2147483647 ||
-          Math.trunc(args[i]) < (i < 2 ? 100 : 0) || Math.trunc(args[i]) > upper[i]) return 0;
+          Math.trunc(args[i]) < (i < 2 ? 100 : 0) || Math.trunc(args[i]) > upper[i]) {
+        classicInitError = ["width", "height", "population"][i] + " must be finite, in int range, and between " + (i < 2 ? 100 : 0) + " and " + upper[i];
+        return 0;
+      }
     }
     return module._evo_init(seed, width, height, population, ptr);
   }
@@ -1212,7 +1217,7 @@
     userCap = cfg.maxPopulation || 0;
     autoCap = 0;
     resetGovernor();
-    if (!ok) showError("evo_init failed: " + Module.UTF8ToString(Module._evo_last_error()));
+    if (!ok) showError("evo_init failed: " + (classicInitError || Module.UTF8ToString(Module._evo_last_error())));
     else {
       worldGen++;
       runCfg = readEngineConfig() || asEngineKeeps(cfg); governed = false; liveEdited = false; loadedRun = false; updateModeline(); if (dash()) dash().reset();   /* a new run: new charts */
