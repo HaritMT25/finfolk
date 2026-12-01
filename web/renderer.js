@@ -673,6 +673,7 @@
    * population / minPopulation: 20000; predatorCount / predatorMinPopulation: 10000
    * targetFood / foodSpawnBase / foodSpawnAmp: 100000 (food cap: 200000)
    * genomeMinLength / genomeMaxLength / genomeInitMin / genomeInitMax: 1024
+   * foodPatchRadius: magnitude <= 10000 (UI hint <= 240, randomizer <= 200).
    * foodPatches / currentEddies: 10000; reproWindow: 1000000
    * Shim-only geometry: width / height 4096; spatial grid 16785409 cells.
    * These bound individual allocation and loop counts, with room for the
@@ -687,12 +688,25 @@
     population: 20000, minPopulation: 20000, predatorCount: 10000, predatorMinPopulation: 10000,
     targetFood: 100000, foodSpawnBase: 100000, foodSpawnAmp: 100000,
     genomeMinLength: 1024, genomeMaxLength: 1024, genomeInitMin: 1024, genomeInitMax: 1024,
-    foodPatches: 10000, currentEddies: 10000, reproWindow: 1000000
+    foodPatches: 10000, foodPatchRadius: 10000, currentEddies: 10000, reproWindow: 1000000
   };
-  function resourceProblem(k, v) {
-    if (RESOURCE_LIMITS[k] && (/^foodSpawn/.test(k) ? Math.abs(v) : v) > RESOURCE_LIMITS[k]) return "has a safe limit of " + RESOURCE_LIMITS[k];
-    if (/^genome(MinLength|MaxLength|InitMin|InitMax)$/.test(k) && Math.trunc(v) < 0) return "must be 0 or more";
+  function resourceProblem(k, v, setup) {
+    var integer = INT_KEYS[k] || k === "population";
+    if (integer && (!Number.isFinite(v) || v < -2147483648 || v > 2147483647)) return "must be finite and in int range";
+    if (k === "foodPatchRadius" && !Number.isFinite(v)) return "must be finite";
+    var converted = integer ? Math.trunc(v) : v;
+    if (RESOURCE_LIMITS[k] && ((/^foodSpawn/.test(k) || k === "foodPatchRadius") ? Math.abs(converted) : converted) > RESOURCE_LIMITS[k]) return "has a safe limit of " + RESOURCE_LIMITS[k];
+    if ((setup || /^genome/.test(k)) && RESOURCE_LIMITS[k] && !/^foodSpawn/.test(k) && k !== "foodPatchRadius" && converted < 0) return "must be 0 or more";
     return "";
+  }
+  // All JS calls to the integer Wasm init ABI pass here before it can wrap.
+  function classicInit(module, seed, width, height, population, ptr) {
+    var args = [width, height, population], upper = [4096, 4096, 20000];
+    for (var i = 0; i < args.length; i++) {
+      if (!Number.isFinite(args[i]) || args[i] < -2147483648 || args[i] > 2147483647 ||
+          Math.trunc(args[i]) < (i < 2 ? 100 : 0) || Math.trunc(args[i]) > upper[i]) return 0;
+    }
+    return module._evo_init(seed, width, height, population, ptr);
   }
   var MAX_WHOLE = 999999999;
   function engineVal(k, v) {
@@ -959,11 +973,13 @@
     clearError();
     var f = readForm();
     var size = fittedWorld();
-    WORLD_W = size[0]; WORLD_H = size[1];
-    worldFitted = WORLD_W !== DEFAULT_W || WORLD_H !== DEFAULT_H;
-    if (canvas.width !== WORLD_W) canvas.width = WORLD_W;
-    if (canvas.height !== WORLD_H) canvas.height = WORLD_H;
-    var ok = initWorld(f.seed, f.population, f.cfg);
+    var ok = initWorld(f.seed, f.population, f.cfg, size);
+    if (ok) {
+      WORLD_W = size[0]; WORLD_H = size[1];
+      worldFitted = WORLD_W !== DEFAULT_W || WORLD_H !== DEFAULT_H;
+      if (canvas.width !== WORLD_W) canvas.width = WORLD_W;
+      if (canvas.height !== WORLD_H) canvas.height = WORLD_H;
+    }
     updateFitButton();
     if (ok) {   /* (refused: the run and what waits for the next start stay as they were) */
       formAtStart = formSnapshot();
@@ -1177,18 +1193,19 @@
       toast("New world: " + what);
     }
   }
-  function initWorld(seed, population, cfg) {
+  function initWorld(seed, population, cfg, size) {
     if (!engineOk()) return false;
-    var problem = resourceProblem("population", population), badKey = "population";
-    Object.keys(cfg).some(function (k) { var why = resourceProblem(k, cfg[k]); if (why) { problem = why; badKey = k; return true; } return false; });
-    if (problem) { showError((LABELS[badKey] || badKey) + " " + problem + "."); return false; }
+    var problem = resourceProblem("population", population, true), badKey = "population";
+    Object.keys(cfg).some(function (k) { var why = resourceProblem(k, cfg[k], true); if (why) { problem = why; badKey = k; return true; } return false; });
+    if (problem) { showError((badKey === "population" && population < 0 ? "evo_init failed: " : "") + (LABELS[badKey] || badKey) + " " + problem + "."); return false; }
+    size = size || [WORLD_W, WORLD_H];
     var ok;
     if (Object.keys(cfg).length > 0) {
       ok = withCString(JSON.stringify(cfg), function (ptr) {
-        return Module._evo_init(seed, WORLD_W, WORLD_H, population, ptr);
+        return classicInit(Module, seed, size[0], size[1], population, ptr);
       });
     } else {
-      ok = Module._evo_init(seed, WORLD_W, WORLD_H, population, 0);
+      ok = classicInit(Module, seed, size[0], size[1], population, 0);
     }
     selectedId = null;
     if (glScene && glScene.forgetFish) glScene.forgetFish();
@@ -2793,7 +2810,7 @@
   }
   if (!window.EvoLoader || !ASSETS) {
     failScreen("The simulation couldn't start.\nThis page is missing " + (!window.EvoLoader ? "loader.js" : "EVO_ASSETS") + ".", false, false);
-    showError("loader.js / EVO_ASSETS missing from the page");
+    showError((!window.EvoLoader ? "loader.js" : "EVO_ASSETS") + " missing from the page");
     return;
   }
   /* (the boot is fenced as a whole, its start too: a trap in a hook inside it, the dashboards' attach and reset, ends it) */

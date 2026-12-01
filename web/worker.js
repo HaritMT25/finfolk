@@ -63,6 +63,7 @@ var rec = [[], [], []]; /* recorder output not yet posted: Float64Array pieces p
  * population / minPopulation: 20000; predatorCount / predatorMinPopulation: 10000
  * targetFood / foodSpawnBase / foodSpawnAmp: 100000 (food cap: 200000)
  * genomeMinLength / genomeMaxLength / genomeInitMin / genomeInitMax: 1024
+ * foodPatchRadius: magnitude <= 10000 (UI hint <= 240, randomizer <= 200).
  * foodPatches / currentEddies: 10000; reproWindow: 1000000
  * Shim-only geometry: width / height 4096; spatial grid 16785409 cells.
  * These bound individual allocation and loop counts, with room for the
@@ -77,7 +78,7 @@ var RESOURCE_LIMITS = {
   population: 20000, minPopulation: 20000, predatorCount: 10000, predatorMinPopulation: 10000,
   targetFood: 100000, foodSpawnBase: 100000, foodSpawnAmp: 100000,
   genomeMinLength: 1024, genomeMaxLength: 1024, genomeInitMin: 1024, genomeInitMax: 1024,
-  foodPatches: 10000, currentEddies: 10000, reproWindow: 1000000
+  foodPatches: 10000, foodPatchRadius: 10000, currentEddies: 10000, reproWindow: 1000000
 };
 /* the live settings the engine keeps as whole numbers (config.hpp int fields; renderer.js INT_KEYS) */
 var WHOLE = { maxPopulation: 1, minPopulation: 1, targetFood: 1, predatorMinPopulation: 1, predatorMaxPopulation: 1 };
@@ -183,7 +184,7 @@ onmessage = guarded(function (e) {
             : key === "maxPopulation" && value < 0 ? "must be 0 or more (0: no cap)"
             : WHOLE[key] && Math.abs(value) > 999999999 ? "is too large for the engine (it keeps whole numbers of up to nine digits)"
             : !isFinite(Math.fround(+value.toPrecision(9))) ? "is too large for the engine (it keeps 32-bit numbers, at most about 3.4e38)"
-            : RESOURCE_LIMITS[key] && (/^foodSpawn/.test(key) ? Math.abs(value) : value) > RESOURCE_LIMITS[key] ? "has a safe limit of " + RESOURCE_LIMITS[key]
+            : RESOURCE_LIMITS[key] && ((/^foodSpawn/.test(key) || key === "foodPatchRadius") ? Math.abs(value) : value) > RESOURCE_LIMITS[key] ? "has a safe limit of " + RESOURCE_LIMITS[key]
             : key === "predatorMinPopulation" && value > 2000 ? "is at most 2000 (the engine caps the predator floor there)" : "";
     if (bad) {   /* (with what runs instead: the page puts the field back to it) */
       postMessage({ type: "set", key: key, value: value, quiet: quiet, ok: false, config: readConfig().config, error: key + " " + bad });
