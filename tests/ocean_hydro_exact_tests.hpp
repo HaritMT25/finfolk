@@ -1,6 +1,7 @@
 #pragma once
 // Differential checks against the pre-optimization boundary implementation at
-// 33ee783354e5b8f82ba9bf535f4bc39ce1766a97. Keep this scalar reference independent.
+// 18e1006d3eb03adb5912a2e9e4a2a7da6b868600. Keep this scalar reference independent.
+#define EVO_HYDRO_TEST_HULL_BOUND
 #include "../tools/ocean_hydro_harness.hpp"
 #include <limits>
 #include <cstring>
@@ -52,8 +53,49 @@ inline bool referenceResolveBoundaries(const Coefficients& c,const Support& supp
     state=next; penetration=worst; return true;
 }
 
+// Observe the production expression, then independently enumerate every point
+// contact can test. No copy of the bound formula is used as an oracle.
+inline std::size_t checkHullBounds() {
+    Random random;std::size_t cases=0;
+    std::vector<Q4> poses{{1,0,0,0}};
+    for(int axis=0;axis<3;++axis) for(float tangent:{-1.0f,1.0f,-.0001f,.0001f,-.1f,.1f}) {
+        Q4 q{1,0,0,0};
+        if(axis==0)q.x=tangent;if(axis==1)q.y=tangent;if(axis==2)q.z=tangent;
+        poses.push_back(qnormalize(q));
+    }
+    for(int i=0;i<128;++i) poses.push_back(qnormalize({random.symmetric(),random.symmetric(),random.symmetric(),random.symmetric()}));
+    const BoundaryConfig tank{1920,1080,240,false};
+    for(const char* name:{"neutral","manoeuvrer","cruiser","noBladder","noFins"}) {
+        hydroharness::Columns h;require(h.add(hydroharness::body(name),5),"bound setup");
+        const auto& support=h.supports[0];
+        Loaded load;require(loadAt(h.coefficients[0],240,h.states[0],5,load),"bound load");
+        const float large=64*support.radius;
+        std::vector<V3> offsets{{0,0,0},load.com};
+        for(int axis=0;axis<3;++axis) for(float amount:{-large,large,-large*.5f,large*.5f}) {
+            V3 com{.001f,-.002f,.003f};
+            if(axis==0)com.x=amount;if(axis==1)com.y=amount;if(axis==2)com.z=amount;
+            offsets.push_back(com);
+        }
+        for(int i=0;i<16;++i)offsets.push_back({large*random.symmetric(),large*random.symmetric(),large*random.symmetric()});
+        for(const Q4& q:poses) for(const V3 com:offsets) for(float k:{1.0f,.75f,1.125f,2.0f}) {
+            auto state=h.states[0];state.quat[0]=q.w;state.quat[1]=q.x;state.quat[2]=q.y;state.quat[3]=q.z;
+            load.com=com;load.k=k;V3 bound{NAN,NAN,NAN};
+            hydro::detail::interiorHullBoundProbe=&bound;
+            (void)hydro::detail::interiorHull(support,load,tank,state);
+            hydro::detail::interiorHullBoundProbe=nullptr;
+            for(int id=0;id<kSupportVertices;++id) {
+                const V3 offset=rotate(q,sub(supportVertex(support,id,k),com));
+                require(bound.x>=std::abs(offset.x)&&bound.y>=std::abs(offset.y)&&bound.z>=std::abs(offset.z),
+                    "hull bound case "+std::to_string(cases)+" vertex "+std::to_string(id));
+            }
+            ++cases;
+        }
+    }
+    return cases;
+}
+
 inline std::size_t checkBoundaries() {
-    Random random;std::size_t cases=0,culls=0;
+    Random random;std::size_t cases=checkHullBounds(),culls=0;
     auto check=[&](const Coefficients& c,const Support& support,const Loaded& L,const BoundaryConfig& cfg,const HydroState& s) {
         auto expected=s,actual=s;
         float a=std::bit_cast<float>(0x7fc01234u),b=a;
@@ -65,6 +107,27 @@ inline std::size_t checkBoundaries() {
     for(const char* name:{"neutral","manoeuvrer","cruiser","noBladder","noFins"}) {
         hydroharness::Columns h;require(h.add(hydroharness::body(name),5),"boundary setup");
         const auto& c=h.coefficients[0];const auto& support=h.supports[0];
+        for(const Q4 q:{Q4{1,0,0,0},qnormalize({1,1e-7f,0,0}),qnormalize({1,-1,0,0}),uprightPose({1,0,0}),uprightPose({-1,0,0}),uprightPose({0,0,1}),uprightPose({0,0,-1})}) {
+            auto center=h.states[0];center.quat[0]=q.w;center.quat[1]=q.x;center.quat[2]=q.y;center.quat[3]=q.z;
+            Loaded load;require(loadAt(c,240,center,5,load),"tight load");load.k=1.125f;
+            // Force a visible COM offset while keeping support fixed.
+            load.com.x=.25f;
+            for(bool torus:{false,true}) {
+                BoundaryConfig tank{1920,1080,240,torus};put(center.com,{960,-120,540});
+                for(int face=torus?4:0;face<6;++face) {
+                    const int axis=face<2?0:(face<4?2:1);
+                    float inside=center.com[axis],outside=face==0||face==2||face==4?0.0f:(face==1?1920.0f:(face==3?1080.0f:-240.0f));
+                    for(int it=0;it<40;++it) {
+                        const float middle=(inside+outside)*.5f;if(middle==inside||middle==outside)break;
+                        auto probe=center;probe.com[axis]=middle;
+                        if(hydro::detail::interiorHull(support,load,tank,probe))inside=middle;else outside=middle;
+                    }
+                    for(float value:{inside,outside,std::nextafter(inside,-float(INFINITY)),std::nextafter(inside,float(INFINITY))}) {
+                        auto probe=center;probe.com[axis]=value;check(c,support,load,tank,probe);++culls;
+                    }
+                }
+            }
+        }
         for(int i=0;i<2400;++i) {
             auto s=h.states[0];BoundaryConfig cfg{1920,1080,240,bool(i&1)};
             if(i%17==0)cfg.depth=float(1+i%40);
@@ -148,16 +211,28 @@ inline std::size_t checkBoundaries() {
     }
     require(culls>0,"cull transitions exercised");return cases;
 }
-#ifndef HYDRO_BOUNDARY_ONLY
 struct CountingSource {
     int* copies;Coefficients* coefficients;int failAt;
     CountingSource(int& n,Coefficients& c,int fail):copies(&n),coefficients(&c),failAt(fail) {}
     CountingSource(const CountingSource& source):copies(source.copies),coefficients(source.coefficients),failAt(source.failAt) { ++*copies; }
     bool operator()(int substep,HydroState&,float&) {
-        coefficients->innerMass=std::nextafter(coefficients->innerMass,float(INFINITY));
+        coefficients->finMass=coefficients->finMass+.125f;
         return substep!=failAt;
     }
 };
+template<class T> inline T sentinel() {
+    T value;
+    auto* bytes=reinterpret_cast<unsigned char*>(&value);
+    for(std::size_t i=0;i<sizeof(T);++i) bytes[i]=static_cast<unsigned char>(37+i*73);
+    if constexpr(std::is_same_v<T,StepReceipt>) value.failure=kStepOK;
+    return value;
+}
+inline bool receiptUnchangedExceptFailure(const StepReceipt& a,const StepReceipt& b) {
+    const auto* x=reinterpret_cast<const unsigned char*>(&a);
+    const auto* y=reinterpret_cast<const unsigned char*>(&b);
+    const auto offset=offsetof(StepReceipt,failure);
+    return std::memcmp(x,y,offset)==0&&std::memcmp(x+offset+sizeof(a.failure),y+offset+sizeof(a.failure),sizeof(a)-offset-sizeof(a.failure))==0;
+}
 inline std::size_t checkNoReceipt() {
     std::size_t cases=0;
     for(const char* body:{"neutral","manoeuvrer","cruiser","noBladder","noFins"}) for(int scenario=0;scenario<4;++scenario) {
@@ -179,12 +254,18 @@ inline std::size_t checkNoReceipt() {
         for(int failAt:{0,1,2}) {
             auto ca=h.coefficients[0],cb=ca;auto a=h.states[0],b=a;
             float ea=5,eb=5;int copies=0;CountingSource sa(copies,ca,failAt),sb(copies,cb,failAt);
-            StepReceipt receipt;receipt.completed=7;
+            StepReceipt receipt=sentinel<StepReceipt>();const auto originalReceipt=receipt;
             const bool before=stepHydroWithSource(ca,h.supports[0],h.config,{},.5f,0,a,ea,&receipt,{},sa);
-            const bool after=stepHydroWithSource(cb,h.supports[0],h.config,{},.5f,0,b,eb,nullptr,{},sb);
+            // A memo-free step loop is the oracle, including its receipt bytes.
+            StepReceipt uncached=originalReceipt;auto referenceSource=sb;
+            const bool reference=stepHydroImpl<true,false>(cb,h.supports[0],h.config,{},.5f,0,b,eb,&uncached,{},referenceSource);
+            auto cc=h.coefficients[0];auto sc=h.states[0];float ec=5;int ignoredCopies=0;
+            CountingSource source(ignoredCopies,cc,failAt);
+            const bool after=stepHydroWithSource(cc,h.supports[0],h.config,{},.5f,0,sc,ec,nullptr,{},source);
+            require(reference==before&&sameBits(receipt,uncached)&&sameBits(sc,b)&&sameBits(ec,eb)&&sameBits(cc,cb),"source uncached step and receipt");
             require(before==after&&sameBits(a,b)&&sameBits(ea,eb)&&sameBits(ca,cb),"source equality");
             require(copies==2,"source is copied once per public call");
-            if(!before)require(receipt.completed==7&&receipt.failure==kStepReserve,"source refusal stage/publication");
+            if(!before)require(receiptUnchangedExceptFailure(receipt,originalReceipt)&&receipt.failure==kStepReserve,"source refusal stage/publication");
             ++cases;
         }
         for(int fault=0;fault<18;++fault) {
@@ -200,13 +281,22 @@ inline std::size_t checkNoReceipt() {
             if(fault==13)c.innerMass=INFINITY;if(fault==14)config.width=.001f;
             if(fault==15)c.tailTau=NAN;if(fault==16)support.ringX[2]=NAN;
             if(fault==17)held.requests.yaw=NAN;
-            b=a;eb=ea;StepReceipt receipt;receipt.completed=7;
+            b=a;eb=ea;StepReceipt receipt=sentinel<StepReceipt>();const auto originalReceipt=receipt;
             const bool before=stepHydro(c,support,config,held,.5f,17,a,ea,&receipt);
             const bool after=stepHydro(c,support,config,held,.5f,17,b,eb,nullptr);
             require(before==after&&sameBits(a,b)&&sameBits(ea,eb),"receipt refusal "+std::to_string(fault));++cases;
-            if(!before)require(receipt.completed==7,"failed step publishes only failure");
+            if(!before)require(receiptUnchangedExceptFailure(receipt,originalReceipt),"failed step publishes only failure");
         }
     }
+    hydroharness::Columns h;require(h.add(hydroharness::body("neutral"),5),"contact atomic setup");
+    auto state=h.states[0];put(state.com,{0,-120,540});Loaded load;
+    require(loadAt(h.coefficients[0],240,state,5,load),"contact atomic load");
+    ContactReceipt selected;V6 velocity{};
+    require(predictContact(h.coefficients[0],h.supports[0],load,{1920,1080,240,false},state,{},velocity,selected)&&selected.count>0,"contact selects manifold");
+    load.Meff={}; // selection is unchanged, then factorization fails.
+    auto receipt=sentinel<ContactReceipt>();const auto saved=receipt;
+    velocity={{1,2,3,4,5,6}};const auto incoming=velocity;
+    require(!predictContact(h.coefficients[0],h.supports[0],load,{1920,1080,240,false},state,{},velocity,receipt)&&sameBits(receipt,saved)&&sameBits(velocity,incoming),"contact failure publishes nothing");++cases;
     return cases;
 }
 inline std::size_t checkMemo() {
@@ -214,6 +304,38 @@ inline std::size_t checkMemo() {
     for(const char* body:{"neutral","manoeuvrer","cruiser","noBladder","noFins"}) {
         hydroharness::Columns h;require(h.add(hydroharness::body(body),5),"memo setup");StepMemo memo;
         auto c=h.coefficients[0];auto s=h.states[0];float energy=5;
+        // Prime afresh for each independent input; oracle always bypasses memo.
+        for(std::size_t word=0;word<sizeof(Coefficients)/sizeof(float);++word) {
+            for(bool oneUlp:{true,false}) {
+                StepMemo key;Loaded prime,a,b;
+                require(key.load(c,0,0,prime),"coefficient prime");
+                auto changed=c;float value;
+                std::memcpy(&value,reinterpret_cast<const char*>(&c)+word*sizeof(float),sizeof(value));
+                value=oneUlp?std::nextafter(value,float(INFINITY)):(value==0?-0.0f:value*1.125f);
+                std::memcpy(reinterpret_cast<char*>(&changed)+word*sizeof(float),&value,sizeof(value));
+                const bool expected=evalLoad(changed,0,0,a),actual=key.load(changed,0,0,b);
+                require(expected==actual&&sameBits(a,b),"coefficient key word "+std::to_string(word));
+                if(expected)require(std::memcmp(key.coefficientKey.data(),&changed,sizeof(changed))==0,"complete coefficient key word "+std::to_string(word));
+                ++cases;
+            }
+        }
+        Loaded initial;require(loadAt(c,240,s,energy,initial),"inverse setup");
+        for(int entry=0;entry<6;++entry) for(bool oneUlp:{true,false}) {
+            StepMemo key;S3 prime,a{},b{};require(key.inverse(initial.inertia,prime),"inverse prime");
+            auto input=initial.inertia;input.m[entry]=oneUlp?std::nextafter(input.m[entry],float(INFINITY)):input.m[entry]+.125f;
+            const bool expected=invS3(input,a),actual=key.inverse(input,b);
+            require(expected==actual&&sameBits(a,b),"inertia key entry "+std::to_string(entry));++cases;
+        }
+        for(int input=0;input<4;++input) {
+            StepMemo key;Loaded prime,a,b;require(loadAt(c,240,s,energy,prime,&key),"scalar prime");
+            auto changed=s;float e=energy,depth=240;
+            if(input==0)changed.gasContent+=.01f;
+            if(input==1)e+=1;
+            if(input==2)changed.com[1]-=10;
+            if(input==3)depth+=10;
+            const bool expected=loadAt(c,depth,changed,e,a),actual=loadAt(c,depth,changed,e,b,&key);
+            require(expected==actual&&sameBits(a,b),"scalar independent key "+std::to_string(input));++cases;
+        }
         for(int i=0;i<256;++i) {
             if(i%3==0){s.com[1]=-240*random.unit();s.gasContent=pressure(240,240)*c.gasCapacity*random.unit();}
             if(i%5==0)energy=c.energyCapacity*random.unit();
@@ -244,5 +366,4 @@ inline std::size_t checkMemo() {
     }
     return cases;
 }
-#endif
 } // namespace hydroexact

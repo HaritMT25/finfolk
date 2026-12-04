@@ -4,6 +4,7 @@
 #include "ocean_energy.hpp"
 #include <cstddef>
 #include <memory>
+#include <new>
 #include <type_traits>
 
 namespace hydro {
@@ -89,6 +90,7 @@ inline float supportRadius(const Support& s,const Loaded& L) {
     const float z=L.k*s.bounds[3]+std::abs(L.com.z);
     return std::sqrt(x*x+y*y+z*z);
 }
+namespace detail {
 template<bool RecordReceipt>
 inline bool predictContactWork(const Coefficients& c,const Support& support,const Loaded& L,
     const BoundaryConfig& cfg,const HydroState& s,V3 waterBody,V6& velocity,
@@ -195,6 +197,7 @@ inline bool predictContactWork(const Coefficients& c,const Support& support,cons
     }
     velocity=next; return true;
 }
+} // namespace detail
 // Public contact calls publish atomically. A step's private receipt already
 // owns unpublished contact storage, so its internal call can fill that storage
 // directly instead of nesting a second 5 KiB receipt on the Wasm stack.
@@ -203,7 +206,7 @@ inline bool predictContactImpl(const Coefficients& c,const Support& support,cons
     const BoundaryConfig& cfg,const HydroState& s,V3 waterBody,V6& velocity,
     std::conditional_t<RecordReceipt,ContactReceipt,int>& receipt) {
     std::conditional_t<RecordReceipt,ContactReceipt,detail::ContactWork> work;
-    if(!predictContactWork<RecordReceipt>(c,support,L,cfg,s,waterBody,velocity,work)) return false;
+    if(!detail::predictContactWork<RecordReceipt>(c,support,L,cfg,s,waterBody,velocity,work)) return false;
     if constexpr(RecordReceipt) receipt=work;
     else receipt=work.count;
     return true;
@@ -225,9 +228,9 @@ inline float minimumGap(const Support& support,const Loaded& L,const BoundaryCon
     return minimum;
 }
 namespace detail {
-// Nonnegative interval arithmetic. One binary32 successor encloses the exact
-// result of each rounded bound operation, including subnormal results. Overflow
-// saturates to infinity and declines the cull; no unit-quaternion assumption.
+// Mirrored absolute operations bound computed offsets by monotone rounding.
+// A binary32 successor adds margin, including for subnormals. Nonfinite bounds
+// decline the cull; no unit-quaternion assumption is needed.
 inline float boundUp(float x) {
     auto u=std::bit_cast<std::uint32_t>(x);
     if(u<0x7f800000u) ++u;
@@ -243,6 +246,10 @@ inline V3 crossBound(V3 a,V3 b) {
             boundAdd(boundMul(a.z,b.x),boundMul(a.x,b.z)),
             boundAdd(boundMul(a.x,b.y),boundMul(a.y,b.x))};
 }
+#ifdef EVO_HYDRO_TEST_HULL_BOUND
+// Test-only observation of this exact computed bound; absent from production.
+inline V3* interiorHullBoundProbe=nullptr;
+#endif
 inline bool interiorHull(const Support& support,const Loaded& L,const BoundaryConfig& cfg,const HydroState& s) {
     for(float x:floats(support)) if(!std::isfinite(x)) return false;
     const Q4 q=poseOf(s);
@@ -263,6 +270,9 @@ inline bool interiorHull(const Support& support,const Loaded& L,const BoundaryCo
     const V3 r{boundAdd(boundAdd(v.x,boundMul(t.x,std::abs(q.w))),crossUT.x),
                boundAdd(boundAdd(v.y,boundMul(t.y,std::abs(q.w))),crossUT.y),
                boundAdd(boundAdd(v.z,boundMul(t.z,std::abs(q.w))),crossUT.z)};
+#ifdef EVO_HYDRO_TEST_HULL_BOUND
+    if(interiorHullBoundProbe) *interiorHullBoundProbe=r;
+#endif
     if(!finite(r)) return false;
     // Bound the computed COM additions by monotonicity, rather than treating
     // rounded offsets as exact real-space positions.
