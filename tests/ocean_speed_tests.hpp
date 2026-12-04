@@ -1,3 +1,4 @@
+#include "legacy_policy_fixture.hpp"
 #pragma once
 // ocean_speed_tests.hpp — checks that pin what the exact Turbo speed-ups
 // (turbo-speed-1) must not move, included by tests/ocean_tests.cpp after
@@ -166,7 +167,7 @@ void testSenseMask() {
 // back after. Comparisons also hold the saved streams to each other directly
 // (sameEngine: three draws and the whole serialised state).
 struct OwnRng {
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     RandomGen r;
     void step() { rng = r; w.update(0.016f); r = rng; }
     ofp::Fingerprint fp() const {
@@ -189,7 +190,7 @@ void testSenseDce() {
         // 6.4 s (pairing needs age > 5); the others 2 steps after a 3.2 s warm-up.
         const bool longRun = (&rc == &speed::kRich[0]);
         const int steps = longRun ? 40 : 2;
-        OceanWorld base;
+        OceanWorld base = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(base, 77, 1920, 1080, 240.0f, 300, rc.json, err), "%s: %s", rc.name, err.c_str())) continue;
         for (int k = 0; k < (longRun ? 400 : 200); ++k) base.update(0.016f);   // pheromone laid, fish spread, predators about
@@ -265,7 +266,7 @@ void testTypeMasks() {
     Test t("type_masks");
     long offspring = 0;
     for (unsigned seed = 4250; seed < 4262; ++seed) {
-        OceanWorld paired;
+        OceanWorld paired = legacyFixtureWorld<OceanWorld>();
         initQuiet(paired, seed, 240.0f, OceanConfig{});
         paired.cfg.genomeMinLength = 72;
         paired.cfg.genomeMaxLength = 72;
@@ -300,7 +301,7 @@ void testTypeMasks() {
     }
     t.expect(offspring == 12, "checked %ld offspring, want 12", offspring);
     t.note("%ld offspring from controlled adult pairings: masks match their inherited genomes", offspring);
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     std::string err;
     if (t.expect(ofp::initWorld(w, 4242, 1920, 1080, 240.0f, 300, "{}", err), "init: %s", err.c_str())) {
         for (int i = 0; i < 300; ++i) w.update(0.016f);
@@ -327,7 +328,7 @@ void testCaptureToggle() {
     Test t("capture_toggle");
     long offChecked = 0;
     for (const speed::RichCfg& rc : speed::kRich) {   // eye-only included
-        OceanWorld w0;
+        OceanWorld w0 = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(w0, 91, 1920, 1080, 240.0f, 300, rc.json, err), "%s: %s", rc.name, err.c_str())) continue;
         const RandomGen r0 = rng;
@@ -384,7 +385,7 @@ void testFoodScan() {
         const float W = (float)g.W, H = (float)g.H, R = g.R;
         for (int rep = 0; rep < 60; ++rep) {
             OceanConfig oc;
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             initQuiet(w, 4000 + rep, 240.0f, oc, false, true);
             w.width = g.W;
             w.height = g.H;

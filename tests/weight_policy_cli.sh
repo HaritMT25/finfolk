@@ -5,7 +5,7 @@ BIN=${1:?binary required}
 WORK=${2:?scratch directory required}
 mkdir -p "$WORK"
 cd "$WORK"
-run() { "$BIN" --no-render --headless 1 --population 3 --seed 42 --name policy "$@" >run.log 2>&1; }
+run() { local policy=(); case " $* " in *" --load-checkpoint "*) ;; *) policy=(--genome-version 1);; esac; "$BIN" "${policy[@]}" --no-render --headless 1 --population 3 --seed 42 --name policy "$@" >run.log 2>&1; }
 run --save-checkpoint absent.json
 run --weight-mutation-mode legacy --save-checkpoint legacy.json
 cmp absent.json legacy.json

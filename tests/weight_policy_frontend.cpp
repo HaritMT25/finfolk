@@ -1,3 +1,4 @@
+#include "legacy_policy_fixture.hpp"
 #include <cstdio>
 #include <string>
 #include "../wasm/evo_wasm.cpp"
@@ -8,7 +9,7 @@ int main() {
         if (!condition) ++failures;
     };
 
-    check(evo_init(42, 640, 480, 3, nullptr) == 1);
+    check(evo_init(42, 640, 480, 3, "{}") == 1);
     check(g_world->cfg.weightMutationMode == WeightMutationMode::Legacy);
     check(checkpoint::serialize(*g_world, "test").find("weightMutationMode") ==
           std::string::npos);
@@ -40,7 +41,7 @@ int main() {
     const std::string rngBefore = rng.state();
     // Exercise every persisted float (not just the mutation fields). The
     // independent serializer schema selects them; integer fields stay intact.
-    SimConfig shape;
+    SimConfig shape = legacyFixtureConfig();
     shape.predatorBrain = true;
     std::string shapeText, error;
     jsonm::Writer sw(shapeText);
@@ -67,7 +68,7 @@ int main() {
     check(checkpoint::serialize(*g_world, "test") == before);
     check(rng.state() == rngBefore);
     check(evo_set_param("mutationMultiplier", 2) == 1);
-    World restored;
+    World restored = legacyFixtureWorld<World>();
     check(checkpoint::deserialize(checkpoint::serialize(*g_world, "test"), restored, error));
     // The new finiteness rule is opt-in; retain legacy acceptance behavior.
     check(evo_init(42, 640, 480, 3, R"({"mutationMultiplier":1e100})") == 1);

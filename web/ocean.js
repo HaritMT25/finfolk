@@ -1380,6 +1380,8 @@
     wc.hidden = !count;
     setHtml("waitingcount", count + "<span class='wc-word'> waiting</span>");
     wc.title = draft ? draft.title + " is ready for the next start (Setup)" : count + " edit" + (count > 1 ? "s" : "") + " waiting for the next start (Setup)";
+    el("replay").disabled = runCfg.genomeVersion !== 2;
+    el("replay").title = runCfg.genomeVersion === 2 ? "Replay this world" : "Genome v1 — legacy; New world starts Genome v2";
     setTxt("startsame-sub", "Keeps seed " + shownSeed() + "; " + (draft ? "uses " + draft.title : "keeps the current recipe") + "; applies waiting edits.");
     markCards();
   }
@@ -1698,7 +1700,7 @@
     function f() { var x = readForm(); if (seed !== undefined) x.seed = seed; return x; }
     return { source: source, op: "init", url: true,
              check: function () { return sizeProblem(f()); },
-             build: function () { var x = f(); return { seed: x.seed, population: x.population, depth: x.depth, size: [x.width, x.height], cfg: x.cfg }; } };
+             build: function () { var x = f(); return { seed: x.seed, population: x.population, depth: x.depth, size: [x.width, x.height], cfg: UI.freshGenomeConfig(x.cfg) }; } };
   }
   function restart(done) {
     var plan = startPlan(), d0 = plan.done;
@@ -1709,7 +1711,12 @@
     return requestStart(plan);
   }
   function newWorld() {
-    var plan = startPlan((Math.random() * 0x100000000) >>> 0), d0 = plan.done;
+    var plan = startPlan((Math.random() * 0x100000000) >>> 0), d0 = plan.done, build = plan.build;
+    plan.build = function () {
+      var b = build(); b.cfg = UI.freshGenomeConfig(b.cfg);
+      b.repeats = (b.repeats || []).filter(function (kv) { return ["genomeVersion", "brainEvalVersion", "weightMutationMode", "hiddenNeurons", "biasGenes"].indexOf(kv.key) < 0; });
+      return b;
+    };
     plan.done = function () { if (d0) d0(); toast("A new world, seed " + initArgs.seed + "."); };
     requestStart(plan);
   }
@@ -1717,6 +1724,7 @@
    * config; live changes since are dropped), and the sheet back to them */
   function replay() {
     if (!initArgs) return;
+    if (runCfg.genomeVersion !== 2) { toast("Genome v1 — legacy. Open its save to continue; New world starts Genome v2."); return; }
     requestStart({ source: "replay", op: "replay", done: function () { clearError(); toast("Replaying seed " + initArgs.seed + " from its start."); } });
   }
   /* a Restart writes the setup into the address, so a reload or a shared
@@ -1762,14 +1770,24 @@
   }
   /* the live edits not in a saved world or setup yet (held, or on their way to the worker) */
   function onTheWay() { return Object.keys(live.held()).concat(live.inflight().map(function (e) { return e[0]; })); }
+  var setupSave = null, setupSaveSeq = 0;
   function saveSetup() {
     if (!initArgs) return;
-    download(new Blob([JSON.stringify(setupNow(), null, 2)], { type: "application/json" }), "evo_ocean_setup_seed" + initArgs.seed + ".json");
-    /* during Turbo too: runCfg is what the world accepted (the worker's acknowledgements) */
-    var onWay = onTheWay();
-    toast("Saved this world's setup (seed " + initArgs.seed + ")" +
-          (waitingNow() ? ". What waits for the next start is not in it: start first to include it." : ".") +
-          (onWay.length ? " Not in it yet: " + onWay.map(function (k) { return LABELS[k] || k; }).join(", ") + ", still on the way to the world." : ""));
+    var my = { id: ++setupSaveSeq, setup: setupNow(), onWay: onTheWay(), waiting: waitingNow() };
+    if (turboState !== "live") {
+      setupSave = my;
+      turboWorker.postMessage({ cmd: "saveSetup", id: my.id });
+      return;
+    }
+    var refusal = HO.saveError(M);
+    if (refusal) { showError("Couldn't save the setup: " + refusal + ". Nothing was written; your world keeps running here."); return; }
+    writeSetup(my);
+  }
+  function writeSetup(my) {
+    download(new Blob([JSON.stringify(my.setup, null, 2)], { type: "application/json" }), "evo_ocean_setup_seed" + my.setup.seed + ".json");
+    toast("Saved this world's setup (seed " + my.setup.seed + ")" +
+          (my.waiting ? ". What waits for the next start is not in it: start first to include it." : ".") +
+          (my.onWay.length ? " Not in it yet: " + my.onWay.map(function (k) { return LABELS[k] || k; }).join(", ") + ", still on the way to the world." : ""));
   }
 
   /* ---- Save world, and a saved world opened (web/ocean_handoff.js: the file) ----
@@ -1840,6 +1858,8 @@
       errEl.textContent = "Saving the world from Turbo (it keeps running)…"; errEl.className = "";   /* (no toast: the saved one follows) */
       return;
     }
+    var refusal = HO.saveError(M);
+    if (refusal) { showError("Couldn't save the world: " + refusal + ". Nothing was written; your world keeps running here."); return; }
     if (heap().byteLength > lim.image) { showError(tooBigToSave(heap().byteLength, lim)); return; }
     var my = worldSave = { id: ++worldSaveSeq, picked: null, lim: lim }, mem, s;
     try {
@@ -2335,6 +2355,7 @@
   var fpsFrames = 0, fpsT = 0, fps = 0;
   var governorOn = !BENCH;
   var display = EvoOceanDisplay.create({
+    genomePolicy: function () { return runCfg; },
     el: el, has: has, inspector: inspector, syncedFrame: syncedFrame, toast: toast, coarseMQ: coarseMQ, updateKeysLegend: updateKeysLegend, store: store, pointerBlur: pointerBlur, P: P, BENCH: BENCH, engineCall: engineCall, get layers() { return layers; }, setSheetTab: setSheetTab, changedKeys: changedKeys, setHtml: setHtml,
     get M() { return M; },
     get scene() { return scene; },
@@ -2631,8 +2652,14 @@
       if (!answered) return;
       if (msg.ok) liveApplied(msg.key, valOf(msg.key, msg.value), false, answered.seq);
       else refuse(msg.key, msg.error, live.pending(msg.key, answered.seq));
+    } else if (msg.type === "saveSetup") {
+      if (!setupSave || msg.id !== setupSave.id) return;
+      var mySetup = setupSave; setupSave = null;
+      if (msg.error) showError("Couldn't save the setup: " + msg.error + ". Nothing was written; Turbo keeps running.");
+      else writeSetup(mySetup);
     } else if (msg.type === "memory") {
       if (turboState !== "exiting") return;
+      if (msg.error) { turboFailed("Turbo could not return its world: " + msg.error + ". Restored the pre-Turbo copy; your world keeps running here", null); return; }
       try {
         if (engineState !== "ok") throw new Error(engineBusyWhy());   /* (the page's engine stopped meanwhile: nothing to put it into) */
         takeMemory(msg.mem);
@@ -2722,6 +2749,7 @@
               (refused.length ? " Refused: " + refused.join("; ") + "." : ""));
   }
   function dropWorker() {
+    setupSave = null;
     cancelSnapshot("Turbo stopped before it could copy the world");
     if (!turboWorker) return;
     turboWorker.onmessage = null;
@@ -2737,6 +2765,8 @@
   function enterTurbo() {
     if (turboState !== "live" || !M || MOCK) { if (MOCK) showNote("Turbo needs the real engine."); return; }
     if (engineState !== "ok") { showNote("Turbo: " + engineBusyWhy() + "."); return; }
+    var refusal = HO.saveError(M);
+    if (refusal) { showError("Turbo couldn't start: " + refusal + ". Your world keeps running here."); return; }
     tour.markCoachSeen(); tour.hideCoach();   /* found it: no coach mark */
     try {
       turboState = "entering";
@@ -3254,6 +3284,7 @@
     } else if (freshVisit && hasWalls()) {
       Object.keys(CFG.FRESH).forEach(function (k) { if (!(k in cfg0)) cfg0[k] = CFG.FRESH[k]; });
     }
+    if (freshVisit) cfg0 = UI.freshGenomeConfig(cfg0);
     if (linkBad.length) {
       linkRefused = true;
       throw new Error("This link's setup was refused: " + linkBad.join("; ") + ".");

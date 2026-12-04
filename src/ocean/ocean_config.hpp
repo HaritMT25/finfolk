@@ -435,7 +435,8 @@ inline bool isPhysicalKnobKey(const std::string& k) { return k == "physicalMutat
 // range (checked before the reader casts it, every occurrence of the key), a
 // SimConfig bool key that is not a JSON true / false, or an Ocean bool key
 // that is not true / false / 0 / 1 (every occurrence of either).
-inline bool readOceanJson(const char* json, SimConfig& simConfig, OceanConfig& oceanConfig, std::string& err) {
+inline bool readOceanJson(const char* json, SimConfig& simConfig, OceanConfig& oceanConfig, std::string& err,
+                          bool filePolicy = true, bool notifyLegacy = false) {
     if (!json || !json[0]) return true;
     const std::string wrapped = std::string("{\"config\":") + json + "}";
     jsonm::Value root;
@@ -484,7 +485,14 @@ inline bool readOceanJson(const char* json, SimConfig& simConfig, OceanConfig& o
                 return false;
             }
         }
-    if (!checkpoint::readConfig(root, sc, err)) return false;
+    if (!checkpoint::readConfig(root, sc, err, nullptr, filePolicy)) return false;
+#ifndef __EMSCRIPTEN__
+    if (filePolicy && notifyLegacy) {
+        const auto* o = root.find("config");
+        if (o && o->isObject() && !checkpoint::statesGenomePolicy(*o))
+            std::fputs(checkpoint::legacyConfigNotice, stderr);
+    }
+#endif
     if (const char* why = brainPolicyConfigError(sc)) {
         err = why;
         return false;

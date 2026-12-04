@@ -216,7 +216,7 @@
             " (even if set back), so Replay starts it again without " + (tw === 1 ? "that change" : "those changes")
           : ports.historyUnknown ? "; this world was opened from a file, which does not record what changed live before it was saved, so whether" +
             " Replay repeats this run is unknown (Start or Replay begins one that does)" : "") +
-      ". The tank: " + ports.W + " × " + ports.H + " × " + ports.D +
+      ". " + EvoUI.genomeLabel(ports.genomePolicy()) + ". The tank: " + ports.W + " × " + ports.H + " × " + ports.D +
       (ports.WALLS ? ", glass walls" : ", the sides wrap around") +
       ". Drawing: the 3D tank" + (ports.scene ? ", detail " + ports.scene.quality() + " of 3" : "") +
       what + ".";

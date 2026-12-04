@@ -24,7 +24,7 @@ BIN=${1:?usage: stagec_cli.sh EVO_BOIDS WORKDIR}
 W=${2:?usage: stagec_cli.sh EVO_BOIDS WORKDIR}
 rm -rf "$W"; mkdir -p "$W"; cd "$W" || exit 2
 fail() { echo "FAIL: $*" >&2; exit 1; }
-run() { "$BIN" --no-render --log-every 250 "$@" > /dev/null 2>&1 || fail "evo_boids $* exited $?"; }
+run() { local policy=(); case " $* " in *" --load-checkpoint "*) ;; *) policy=(--genome-version 1);; esac; "$BIN" "${policy[@]}" --no-render --log-every 250 "$@" > /dev/null 2>&1 || fail "evo_boids $* exited $?"; }
 STAGEC="--population 200 --predators 6 --predator-economy --predator-brain --predator-meal 14
         --predator-max-pop 12 --predator-min-pop 2 --predator-max-age 15 --predator-log"
 
@@ -61,7 +61,7 @@ mkdir -p ro/runs && chmod 555 ro/runs
 if [ -w ro/runs ]; then
     echo "stagec_cli: note: running as root, the unwritable-log check is skipped"
 else
-    if (cd ro && "$BIN" --no-render --headless 300 --seed 5 $STAGEC --save-checkpoint ../ro_ck.json \
+    if (cd ro && "$BIN" --genome-version 1 --no-render --headless 300 --seed 5 $STAGEC --save-checkpoint ../ro_ck.json \
             > /dev/null 2> ../ro_err.txt); then
         fail "a run with an unwritable lineage log succeeded"
     fi

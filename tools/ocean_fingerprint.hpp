@@ -1165,8 +1165,9 @@ inline bool buildConfigs(const char* cfgJson, float depth, SimConfig& sc, OceanC
                          std::string& err) {
     sc = SimConfig{};
     applyOceanDefaults(sc);
+    if (cfgJson && cfgJson[0]) applyLegacyGenomePolicy(sc);
     oc = OceanConfig{};
-    if (!readOceanJson(cfgJson, sc, oc, err)) return false;
+    if (!readOceanJson(cfgJson, sc, oc, err, false)) return false;
     clampConfigLikeShim(sc);
     oc.depth = depth;
     err = oceanConfigError(oc);

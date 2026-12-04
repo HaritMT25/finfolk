@@ -17,7 +17,7 @@ no_rename = str(Path(sys.argv[3]).resolve()) if len(sys.argv) > 3 else None
 with tempfile.TemporaryDirectory(prefix='genome_v2_convert.') as work:
     work = Path(work)
     source = work / 'source.json'
-    subprocess.run([engine, '--no-render', '--headless', '1', '--population', '3',
+    subprocess.run([engine, '--genome-version', '1', '--no-render', '--headless', '1', '--population', '3',
                     '--min-pop', '0', '--seed', '42', '--name', 'atomic',
                     '--save-checkpoint', str(source)], cwd=work, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

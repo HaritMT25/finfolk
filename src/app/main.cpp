@@ -100,14 +100,14 @@ void printUsage(const char* prog) {
         "  --min-speed F         (default 30)  --max-speed F (default 150)\n"
         "  --triangular-motion   couple speed+turn: fast=>can't turn, slow=>turns freely (default off)\n"
         "  --max-turn-rate F     [triangular] max heading change in rad/s at zero forward drive (default 4.0)\n"
-        "  --genome-version N   1 (default) or opt-in 2; v2 requires saturating and eval 2.\n"
-        "  --bias-genes         Enable ordinary constant-source genes in v2.\n"
+        "  --genome-version N   2 (default), or 1 for the legacy research policy.\n"
+        "  --bias-genes         Constant-source genes in v2 (on for fresh worlds).\n"
         "  --hidden-neurons N   Supported hidden count: 12.\n"
         "  --brain-eval-version N  1 for v1, 2 for v2.\n"
         "  --genome-min N        (default 16)  --genome-max N (default 80)\n"
         "  --genome-init-min N   (default 24)  --genome-init-max N (default 48)\n"
         "  --mutation F          mutation-rate multiplier (default 1.0)\n"
-        "  --weight-mutation-mode M  legacy or saturating (default legacy)\n"
+        "  --weight-mutation-mode M  legacy or saturating (default saturating)\n"
         "  --current F           ocean-current peak speed, 0=off (default 0)\n"
         "  --current-mode M      'eddies' (moving vortices) or 'gyre' (double-gyre) (default eddies)\n"
         "  --current-eddies N    [eddies] number of vortices / 'eyes' (default 5)\n"
@@ -249,6 +249,12 @@ int main(int argc, char** argv) {
         return result.ec == std::errc{} && result.ptr == end;
     };
     SimConfig cfg;                       // all other tunable parameters
+
+    // Selecting the research schema restores its complete policy; explicit
+    // evaluator/mutation/bias flags are still validated after normal parsing.
+    for (int i = 1; i + 1 < argc; ++i)
+        if (std::string(argv[i]) == "--genome-version" && std::string(argv[i + 1]) == "1")
+            applyLegacyGenomePolicy(cfg);
 
     // Parse args. next() consumes the following token as this flag's value.
     for (int i = 1; i < argc; ++i) {
@@ -602,7 +608,7 @@ int main(int argc, char** argv) {
         // setting on resume, edit the "config" block inside the checkpoint —
         // that is the supported way to intervene mid-run.
         std::string err;
-        if (!checkpoint::load(loadCheckpoint, world, err)) {
+        if (!checkpoint::load(loadCheckpoint, world, err, !noRender && headlessSteps == 0 && !transplantMode)) {
             std::cerr << "!! cannot resume from '" << loadCheckpoint << "': " << err << "\n";
             return 1;
         }

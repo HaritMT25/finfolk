@@ -384,8 +384,19 @@
            ". Until then the picture is its wiring alone.";
   }
 
+  /** @param {Cfg} cfg @returns {Cfg} */
+  function freshGenomeConfig(cfg) {
+    return Object.assign({}, cfg, { genomeVersion: 2, brainEvalVersion: 2,
+      weightMutationMode: "saturating", hiddenNeurons: 12, biasGenes: true });
+  }
+  /** @param {Cfg | null | undefined} cfg @returns {string} */
+  function genomeLabel(cfg) {
+    return cfg && cfg.genomeVersion === 2 ? "Genome v2" : "Genome v1 — legacy";
+  }
+
   /** @type {EvoUIApi} */
   var API = {
+    freshGenomeConfig: freshGenomeConfig, genomeLabel: genomeLabel,
     keyboardFocused: keyboardFocused, pressedByKeyboard: pressedByKeyboard, pointerBlur: pointerBlur,
     typingIn: typingIn, ownsKey: ownsKey, tabIndexFor: tabIndexFor, tabs: tabs, returnPoint: returnPoint,
     CARD_STATS: CARD_STATS, cardSubtitle: cardSubtitle, bodyScale: bodyScale, drawPortrait: drawPortrait,

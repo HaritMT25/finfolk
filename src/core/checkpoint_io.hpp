@@ -192,7 +192,7 @@ inline void writeConfig(jsonm::Writer& w, const SimConfig& c) {
     w.endObject();
 }
 
-// Every field defaults to the value already in `c`, so a hand-edited checkpoint
+// Non-policy fields default to the value already in `c`, so a hand-edited checkpoint
 // may omit anything it doesn't want to change — that is what makes "resume with
 // different settings" a matter of editing one line.
 // Validate raw v2 startup values before intOr can narrow or default them.
@@ -235,7 +235,7 @@ inline bool rawBrainConfigValid(const jsonm::Value& o, const SimConfig& c, std::
                 std::trunc(v.num) != v.num ||
                 v.num < std::numeric_limits<int>::min() ||
                 v.num > std::numeric_limits<int>::max()) {
-                error = kv.first + " must be a whole number that fits an int";
+                error = kv.first + " = " + (v.type == T::Number ? jsonm::Writer::fmtDouble(v.num) : "non-number") + ": must be a whole number that fits an int";
                 return false;
             }
             if (std::find(integers.begin(), integers.end(), kv.first) != integers.end()) {
@@ -248,11 +248,23 @@ inline bool rawBrainConfigValid(const jsonm::Value& o, const SimConfig& c, std::
     return true;
 }
 
+inline bool statesGenomePolicy(const jsonm::Value& o) {
+    for (const char* key : {"genomeVersion", "brainEvalVersion", "weightMutationMode", "biasGenes", "hiddenNeurons"})
+        if (o.find(key)) return true;
+    return false;
+}
+inline constexpr const char* legacyConfigNotice =
+    "config states no genome policy: legacy v1; add genomeVersion 2 for v2\n";
+
 [[nodiscard]] inline bool readConfig(const jsonm::Value& j, SimConfig& destination, std::string& error,
-                                     void (*prepare)(SimConfig&) = nullptr) {
+                                     void (*prepare)(SimConfig&) = nullptr, bool filePolicy = true) {
     SimConfig c = destination;
+    // A file is interpreted against the historical policy, including partial
+    // policy declarations (which retain the historical validation failures).
+    // Live updates opt out and inherit the actual running policy.
+    if (filePolicy) applyLegacyGenomePolicy(c);
     const jsonm::Value* o = j.find("config");
-    if (!o || !o->isObject()) return true;
+    if (!o || !o->isObject()) { destination = c; return true; }
     if (!rawBrainConfigValid(*o, c, error)) return false;
     c.genomeVersion = o->intOr("genomeVersion", c.genomeVersion);
     c.biasGenes = o->boolOr("biasGenes", c.biasGenes);
@@ -540,7 +552,7 @@ inline bool config(const Value& root, SimConfig& c, std::string& error, int revi
         return fail(error, "missing config object");
 
     // Obtain the complete set and JSON types of the serialized config keys.
-    SimConfig shapeConfig;
+    SimConfig shapeConfig = legacySimConfig();
     shapeConfig.predatorBrain = true;
     shapeConfig.weightMutationMode = WeightMutationMode::Saturating;
     if (revision == 2) {
@@ -909,6 +921,13 @@ inline bool preflight(const Value& root, SimConfig& destinationConfig,
         return fail(error, "unsupported or inconsistent brain policy");
 
     const Value* world = root.find("world");
+    if (world && world->isObject()) for (const char* key : {"width", "height"}) {
+        const Value* v = world->find(key);
+        if (v && v->type == Type::Number && std::isfinite(v->num) && std::trunc(v->num) != v->num) {
+            error = std::string(key) + " = " + jsonm::Writer::fmtDouble(v->num) + ": must be a whole number";
+            return false;
+        }
+    }
     if (!world || !world->isObject() ||
         !integer(world->find("width"), 1, std::numeric_limits<int>::max()) ||
         !integer(world->find("height"), 1, std::numeric_limits<int>::max()))
@@ -956,15 +975,98 @@ inline bool preflight(const Value& root, SimConfig& destinationConfig,
 
 } // namespace v3
 
+// Save-time only: use the format-3 policy predicate, and visit every float
+// required by v3::config, genomePayload and ordinaryState before writing bytes.
+// Legacy formats deliberately retain their historical non-finite behavior.
+inline bool usesFormat3(const World& world) {
+    return world.cfg.weightMutationMode != WeightMutationMode::Legacy || world.cfg.genomeVersion != 1;
+}
+template <class WorldT, class Check>
+inline bool finitePopulations(const WorldT& world, Check finite) {
+    for (const auto& f : world.food)
+        if (!finite(f.pos.x, "food.x") || !finite(f.pos.y, "food.y")) return false;
+    for (const auto& p : world.predators) {
+        if (!finite(p.pos.x, "predators.posX")) return false;
+        if (!finite(p.pos.y, "predators.posY")) return false;
+        if (!finite(p.vel.x, "predators.velX")) return false;
+        if (!finite(p.vel.y, "predators.velY")) return false;
+        if (!finite(p.age, "predators.age")) return false;
+        if (!finite(p.digestTimer, "predators.digestTimer")) return false;
+        if (!finite(p.energy, "predators.energy")) return false;
+        if (!finite(p.speedFactor, "predators.speedFactor")) return false;
+        if (!finite(p.buddingFactor, "predators.buddingFactor")) return false;
+        if (world.cfg.predatorBrain) {
+            if (!finite(p.speed, "predators.speed")) return false;
+            for (int n = 0; n < MAX_INTERNAL_NEURONS; ++n)
+                if (!finite(p.nnet.neurons[n].output, "predators.neuronOutputs")) return false;
+        }
+    }
+    for (const auto& c : world.creatures) {
+        if (!finite(c.pos.x, "creatures.posX")) return false;
+        if (!finite(c.pos.y, "creatures.posY")) return false;
+        if (!finite(c.vel.x, "creatures.velX")) return false;
+        if (!finite(c.vel.y, "creatures.velY")) return false;
+        if (!finite(c.age, "creatures.age")) return false;
+        if (!finite(c.foodReserves, "creatures.foodReserves")) return false;
+        if (!finite(c.speed, "creatures.speed")) return false;
+        if (!finite(c.reproTimer, "creatures.reproTimer")) return false;
+        if (!finite(c.interactTimer, "creatures.interactTimer")) return false;
+        if (!finite(c.responsiveness, "creatures.responsiveness")) return false;
+        if (!finite(c.oscPeriod, "creatures.oscPeriod")) return false;
+        if (!finite(c.oscPhase, "creatures.oscPhase")) return false;
+        if (!finite(c.bodySize, "creatures.bodySize")) return false;
+        if (!finite(c.bodyElong, "creatures.bodyElong")) return false;
+        if (!finite(c.lastMoveDir.x, "creatures.lastMoveDirX")) return false;
+        if (!finite(c.lastMoveDir.y, "creatures.lastMoveDirY")) return false;
+        for (const auto& b : c.body)
+            if (!finite(b.x, "creatures.body") || !finite(b.y, "creatures.body")) return false;
+        for (int n = 0; n < MAX_INTERNAL_NEURONS; ++n)
+            if (!finite(c.nnet.neurons[n].output, "creatures.neuronOutputs")) return false;
+    }
+    return true;
+}
+inline bool finiteSaveState(const World& world, std::string& error) {
+    error.clear();
+    if (!usesFormat3(world)) return true;
+    auto finite = [&](float value, const char* field) {
+        if (std::isfinite(value)) return true;
+        error = std::string("cannot save: ") + field + " is not finite (overflow)";
+        return false;
+    };
+    // Reuse the config writer's field inventory; no checkpoint is emitted here.
+    std::string configText;
+    jsonm::Writer cw(configText);
+    cw.beginObject(); writeConfig(cw, world.cfg); cw.endObject();
+    jsonm::Value config;
+    std::string parseError;
+    if (!jsonm::Parser::parse(configText, config, parseError)) {
+        error = "cannot save: config could not be checked"; return false;
+    }
+    for (const auto& kv : config.find("config")->obj)
+        if (kv.second.type == jsonm::Value::Type::Number &&
+            !finite(static_cast<float>(kv.second.num), ("config." + kv.first).c_str())) return false;
+    for (float v : world.currentVortexState())
+        if (!finite(v, "currentVortices")) return false;
+    for (const auto& v : world.foodPatches())
+        if (!finite(v.x, "foodPatchCenters.x") || !finite(v.y, "foodPatchCenters.y")) return false;
+    return finitePopulations(world, finite);
+}
+
 // -------------------------------------------------------------------- save --
-inline std::string serialize(const World& world, const char* engineVersion) {
+inline std::string serialize(const World& world, const char* engineVersion,
+                             std::string* error = nullptr) {
+    std::string refusal;
+    if (!finiteSaveState(world, refusal)) {
+        if (error) *error = refusal;
+        return {};
+    }
+    if (error) error->clear();
     std::string out;
     out.reserve(1024 * 64);
     jsonm::Writer w(out);
 
     const bool brain = world.cfg.predatorBrain;
-    const bool policy =
-        world.cfg.weightMutationMode != WeightMutationMode::Legacy || world.cfg.genomeVersion != 1;
+    const bool policy = usesFormat3(world);
     w.beginObject();
     w.field("format", FORMAT_ID);
     w.field("formatVersion", policy ? FORMAT_VERSION_POLICY :
@@ -1202,9 +1304,11 @@ inline std::string serialize(const World& world, const char* engineVersion) {
 
 inline bool save(const World& world, const std::string& path,
                  const char* engineVersion, std::string& error) {
+    const std::string text = serialize(world, engineVersion, &error);
+    if (text.empty()) return false;   // leave a destination, even an existing one, untouched
     std::ofstream f(path, std::ios::binary);
     if (!f) { error = "cannot open '" + path + "' for writing"; return false; }
-    f << serialize(world, engineVersion);
+    f << text;
     if (!f) { error = "write failed for '" + path + "'"; return false; }
     return true;
 }
@@ -1392,10 +1496,10 @@ inline bool deserialize(const std::string& text, World& world, std::string& erro
 
         // Old formats may explicitly spell their defaults, never a new schema.
         if (jcfg && jcfg->isObject()) {
-            if (!rawBrainConfigValid(*jcfg, SimConfig{}, error)) {
+            if (!rawBrainConfigValid(*jcfg, legacySimConfig(), error)) {
                 error = "formats 1/2 require valid v1 policy"; return false;
             }
-            SimConfig defaults;
+            SimConfig defaults = legacySimConfig();
             if (!readConfig(j, defaults, error)) {
                 error = "formats 1/2 require legacy brain policy"; return false;
             }
@@ -1724,12 +1828,24 @@ inline bool deserialize(const std::string& text, World& world, std::string& erro
     return true;
 }
 
-inline bool load(const std::string& path, World& world, std::string& error) {
+inline bool load(const std::string& path, World& world, std::string& error, bool notifyLegacy = false) {
     std::ifstream f(path, std::ios::binary);
     if (!f) { error = "cannot open '" + path + "' for reading"; return false; }
     std::ostringstream ss;
     ss << f.rdbuf();
-    return deserialize(ss.str(), world, error);
+    const auto text = ss.str();
+    if (!deserialize(text, world, error)) return false;
+#ifndef __EMSCRIPTEN__
+    if (notifyLegacy) {
+        jsonm::Value input;
+        std::string ignored;
+        if (jsonm::Parser::parse(text, input, ignored)) {
+            const auto* config = input.find("config");
+            if (!config || !statesGenomePolicy(*config)) std::fputs(legacyConfigNotice, stderr);
+        }
+    }
+#endif
+    return true;
 }
 
 }  // namespace checkpoint

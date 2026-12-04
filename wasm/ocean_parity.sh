@@ -259,7 +259,7 @@ sfx () { [[ $1 == eye_* ]] && echo _eye; }   # sfx CASE_NAME -> the build's bina
 # NAME | ARGS (driver arguments; cfg JSON written without spaces; --expect
 # NAMEopV conditions on the driver's `cover` counters) | what it covers
 NAMES=(); ARGS=(); WHY=()
-add () { NAMES+=("$1"); ARGS+=("$2"); WHY+=("$3"); }
+add () { NAMES+=("$1"); ARGS+=("$2$(if [[ " $2 " != *" --cfg "* ]]; then echo " --cfg {}"; fi)"); WHY+=("$3"); }
 BANDS='--expect bandTop>0 --expect bandFloor>0'
 RICH='"currentStrength":80,"currentMode":0,"currentDrift":1,"foodPatches":5,"foodDrift":true,"predatorCount":4,"predatorEconomy":true,"moveCost":7e-5,"maxNeighbors":7,"geneCost":0.005'
 add def_s1        "1 3000 $BANDS"             "preview defaults (applyOceanDefaults + OceanConfig{}); both wall bands hit"
@@ -542,7 +542,7 @@ FAST_CASES="def_s1 pred_s7 econ_s42 rich_s5 rich_toro_s7 x_steep_s3 x_deep_s8 x_
 # Configs the page must REFUSE (oc_init / oc_set_param; ocean_tests --accepts
 # must exit 1): every Ocean knob has a finite range, so none of these can run.
 RNAMES=(); RARGS=()
-radd () { RNAMES+=("$1"); RARGS+=("$2"); }
+radd () { RNAMES+=("$1"); RARGS+=("$2$(if [[ " $2 " != *" --cfg "* ]]; then echo " --cfg {}"; fi)"); }
 radd r_weight_mode_unknown '1 10 --cfg {"weightMutationMode":"wrap"}'
 radd r_weight_mode_number  '1 10 --cfg {"weightMutationMode":1}'
 radd r_weight_mode_bool    '1 10 --cfg {"weightMutationMode":true}'
@@ -750,7 +750,7 @@ radd r_walls_narrow '1 10 --w 99 --cfg {"walls":true}'
 # these configs now, so they run with the driver's TEST-ONLY --unchecked (the
 # Ocean's ranges not applied); they are not parity cases.
 NFNAMES=(); NFARGS=(); NFGONE=()
-nfadd () { NFNAMES+=("$1"); NFARGS+=("$2"); NFGONE+=("$3"); }
+nfadd () { NFNAMES+=("$1"); NFARGS+=("$2$(if [[ " $2 " != *" --cfg "* ]]; then echo " --cfg {}"; fi)"); NFGONE+=("$3"); }
 nfadd nf_move_cost      '1 3 --pop 1 --unchecked --cfg {"minPopulation":0,"targetFood":0,"foodSpawnBase":0,"foodSpawnAmp":0,"minSpeed":30,"maxSpeed":30,"moveCost":1e38}' 'pop=0'
 nfadd nf_pred_move_cost '1 3 --pop 0 --unchecked --cfg {"minPopulation":0,"targetFood":0,"foodSpawnBase":0,"foodSpawnAmp":0,"predatorCount":2,"predatorEconomy":true,"predatorMoveCost":1e38}' 'pred=0'
 
@@ -1026,6 +1026,7 @@ twin_args () {  # twin_args ARGS -> the same with appearance 0 in its cfg and no
     local a
     a=$(printf '%s\n' "$1" | sed -E 's/ --expect app[A-Za-z]*[<>=]+[0-9]+//g; s/--set appearance=[0-9.]+@/--set appearance=0@/g')
     if [[ $a == *'"appearance":'* ]]; then printf '%s\n' "$a" | sed -E 's/"appearance":[0-9]+/"appearance":0/'
+    elif [[ $a == *'--cfg {}'* ]]; then printf '%s\n' "$a" | sed 's/--cfg {}/--cfg {"appearance":0}/'
     elif [[ $a == *"--cfg {"* ]]; then printf '%s\n' "$a" | sed 's/--cfg {/--cfg {"appearance":0,/'
     else printf '%s --cfg {"appearance":0}\n' "$a"; fi
 }
@@ -1079,7 +1080,8 @@ body_strip () { sed -E '/^expect body/d; s/ body[A-Za-z]*=[^ ]*//g' "$1" | tail 
 BODY_KNOBS=('' ',"physicalMutation":0.25,"physicalNovelProbability":0.25' ',"physicalMutation":0,"physicalNovelProbability":0')
 body_args () {  # body_args ARGS KNOBS -> the same with the preview on (and the knobs) in its cfg, expecting founders
     local a=$1 add="\"bodyPlanPreviewEnabled\":true$2"
-    if [[ $a == *"--cfg {"* ]]; then a=$(printf '%s\n' "$a" | sed "s/--cfg {/--cfg {$add,/")
+    if [[ $a == *'--cfg {}'* ]]; then a=$(printf '%s\n' "$a" | sed "s/--cfg {}/--cfg {$add}/")
+    elif [[ $a == *"--cfg {"* ]]; then a=$(printf '%s\n' "$a" | sed "s/--cfg {/--cfg {$add,/")
     else a="$a --cfg {$add}"; fi
     printf '%s --expect bodyFounders>0\n' "$a"
 }

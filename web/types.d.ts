@@ -42,6 +42,7 @@ interface OceanModule {
   _oc_step(n: number): void;
   /** refresh every exported buffer below from the world (after a step, before any read) */
   _oc_sync(): void;
+  _oc_save_error?(): number;
   _oc_last_error(): number;
   /** a live setting (name: a C string); 1 or 0 with oc_last_error() set */
   _oc_set_param(name: number, value: number): number;
@@ -305,6 +306,7 @@ interface EvoOceanHandoffApi {
   blobSource(b: Blob): WorldSource;
   bytesSource(x: ArrayBuffer | ArrayBufferView): WorldSource;
   headerProblem(h: unknown, R: HeaderRules): string;
+  saveError(M: OceanModule): string;
   worldNow(M: OceanModule): WorldNow;
   worldExpect(h: WorldHeader): WorldExpect;
   worldMismatch(a: WorldNow, e: WorldExpect): string;
@@ -1193,6 +1195,8 @@ interface UiBrainOptions {
   prev?: UiBrainNode[]; hover?: number;
 }
 interface EvoUIApi {
+  freshGenomeConfig(cfg: Cfg): Cfg;
+  genomeLabel(cfg: Cfg | null | undefined): string;
   keyboardFocused(n: Element | null | undefined): boolean;
   pressedByKeyboard(n: Element | null | undefined, e?: { detail?: number } | null): boolean;
   pointerBlur(n: Element | null | undefined): void;
@@ -1381,6 +1385,7 @@ interface OceanDisplayElements { lightnow: HTMLInputElement; followLight: HTMLIn
 /** Getters read the current root binding on every access; none syncs, refreshes, or invokes a controller, and
  * construction reads no port. Engine operations keep their existing ready-world preconditions (has, engineCall). */
 interface OceanDisplayPorts {
+  genomePolicy(): Cfg;
   readonly layers: Pick<OceanLayers, "setPop" | "setDrawer">;
   el<K extends keyof OceanDisplayElements>(id: K): OceanDisplayElements[K];
   el(id: string): HTMLElement;

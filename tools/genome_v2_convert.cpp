@@ -43,7 +43,8 @@ int main(int argc, char** argv) {
         !convertWorldToGenomeV2(world, std::string(argv[4]) == "1", argv[3], error)) {
         std::cerr << error << '\n'; return 1;
     }
-    const auto text = checkpoint::serialize(world, EVO_VERSION);
+    const auto text = checkpoint::serialize(world, EVO_VERSION, &error);
+    if (text.empty()) { std::cerr << error << '\n'; return 1; }
     // An exclusive sibling stays private until every byte and close succeed.
     // link() publishes atomically and refuses even a dangling destination symlink.
     std::string pattern = (output.parent_path() / ".genome_v2_convert.XXXXXX").string();

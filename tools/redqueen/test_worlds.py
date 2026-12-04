@@ -261,6 +261,24 @@ class TestRegistry(unittest.TestCase):
         self.assertEqual(res[res.index("--headless") + 1], "197000000")
         self.assertEqual(res[res.index("--csv") + 1], "seg001/run.csv")
 
+    def test_genome_policy_capability(self):
+        reg = worlds.register(self.arena, "ns")
+        w, sched = reg["worlds"][0], reg["schedule"]
+        for advertised in (False, True):
+            exe = os.path.join(self.tmp, "engine")
+            wr(exe, "#!/bin/sh\nprintf '%s\\n' '" +
+               ("--genome-version N" if advertised else "--headless N") + "'\n")
+            os.chmod(exe, 0o755)
+            support = worlds.supports_genome_policy(exe)
+            self.assertEqual(support, advertised)
+            old = worlds.segment_args(w, sched, "seg000", 0)
+            fresh = worlds.segment_args(w, sched, "seg000", 0, genome_policy_supported=support)
+            self.assertEqual(fresh, old if not support else
+                             w["config_args"] + ["--genome-version", "1"] + old[len(w["config_args"]):])
+            resumed = worlds.segment_args(w, sched, "seg001", 100, "old.json",
+                                          genome_policy_supported=support)
+            self.assertNotIn("--genome-version", resumed)
+
     def test_verify_config(self):
         """P1 (1): the effective configuration in a checkpoint is checked against the registry."""
         flags = dict(ARENA["common"], **ARENA["treatments"]["A"])

@@ -1,3 +1,4 @@
+#include "legacy_policy_fixture.hpp"
 // ocean_tests.cpp — unit checks for the Ocean world (src/ocean/), the
 // companion of the native-vs-wasm harness (wasm/ocean_parity.sh, which builds
 // and runs this file natively and under node).
@@ -310,7 +311,7 @@ constexpr int kStrong = 32767;   // neuron 0 (0.5) x 4.0 = 2.0 -> tanh 0.964
 // old age: only what a test adds moves the rng or the state.
 void initQuiet(OceanWorld& w, unsigned seed, float D, const OceanConfig& oc, bool capture = false,
                bool toroidal = false, float currentStrength = 0.0f) {
-    SimConfig sc;
+    SimConfig sc = legacyFixtureConfig();
     applyOceanDefaults(sc);
     if (currentStrength > 0.0f) sc.currentStrength = currentStrength;   // eddies (draws at init only)
     sc.minPopulation = 0;
@@ -367,7 +368,7 @@ void testBounds() {
     Test t("bounds");
     struct V { const char* name; unsigned seed; float D; const char* cfg; };
     const V vs[] = {
-        {"default", 1, 240.0f, nullptr},
+        {"default", 1, 240.0f, "{}"},
         {"steep/strong buoy/wide walls/no drag", 2, 240.0f,
          R"({"pitchMax":4,"kBuoy":25,"wallBand":100,"vDrag":0})"},
         {"tiny pitch/anti-buoy/drag 200/deep/toroidal", 3, 2000.0f,
@@ -380,7 +381,7 @@ void testBounds() {
     };
     long fishSeen = 0, atSurface = 0, atFloor = 0, atPitch = 0;
     for (const V& v : vs) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(w, v.seed, 1920, 1080, v.D, 300, v.cfg, err), "%s: init refused: %s", v.name, err.c_str()))
             continue;
@@ -415,7 +416,7 @@ void testBounds() {
 void testBuoyancy() {
     Test t("buoyancy");
     OceanConfig oc;   // kBuoy 1, vDrag 2, pitchMax 0.5, wallBand 12
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     initQuiet(w, 11, 240.0f, oc);
     struct F { int idx; float target; };
     const F fs[] = {
@@ -448,7 +449,7 @@ void testBuoyancy() {
     // kBuoy = 0: an idle fish holds its depth exactly.
     OceanConfig oc0;
     oc0.kBuoy = 0.0f;
-    OceanWorld w0;
+    OceanWorld w0 = legacyFixtureWorld<OceanWorld>();
     initQuiet(w0, 12, 240.0f, oc0);
     const int a = addFish(w0, {500, 500}, 60.0f, {}, 0.9f);
     for (int s = 0; s < 500; ++s) w0.update(0.016f);
@@ -461,7 +462,7 @@ void testSteerZ() {
     OceanConfig oc;
     oc.kBuoy = 0.0f;   // isolate the action: no buoyancy, no walls
     oc.wallBand = 0.0f;
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     initQuiet(w, 21, 240.0f, oc, /*capture*/ true);
     const int dn = addFish(w, {300, 300}, 120.0f, {mkGene(false, 0, STEER_Z, 16384)}, 0.5f);
     const int idle = addFish(w, {900, 300}, 120.0f, {}, 0.5f);
@@ -528,7 +529,7 @@ void testSteerFrame() {
             }
         addFish(w, {960.0f, 1000.0f}, 120.0f, {}, 0.5f);
     };
-    OceanWorld own, wld;
+    OceanWorld own = legacyFixtureWorld<OceanWorld>(); OceanWorld wld = legacyFixtureWorld<OceanWorld>();
     build(own, 1);
     build(wld, 0);
     const int N = (int)own.creatures.size();
@@ -581,7 +582,7 @@ void testSteerFrame() {
     // Triangular motion already turns by STEER_X in the fish's frame and ignores
     // steerFrame: the same fish, the same state, step for step.
     {
-        OceanWorld a, b;
+        OceanWorld a = legacyFixtureWorld<OceanWorld>(); OceanWorld b = legacyFixtureWorld<OceanWorld>();
         for (OceanWorld* w : {&a, &b}) {
             OceanConfig oc;
             oc.steerFrame = (w == &b) ? 1 : 0;
@@ -620,7 +621,7 @@ void testSteerFrame() {
                     oc.wallBand = 0.0f;
                     oc.eye = 1;
                     oc.steerFrame = frame;
-                    OceanWorld w;
+                    OceanWorld w = legacyFixtureWorld<OceanWorld>();
                     initQuiet(w, 25, 240.0f, oc);
                     const Gene g = side ? mkGene(true, EYE_RIGHT_PROX, STEER_X, kStrong)
                                         : mkGene(true, EYE_LEFT_PROX, STEER_X, -kStrong);
@@ -665,7 +666,7 @@ void testSensors() {
     const float tanh1 = evomath::tanhf(1.0f), tanh2 = evomath::tanhf(2.0f);
     long fishChecked = 0, sawFood = 0, sawNeighbor = 0;
     for (const V& v : vs) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(w, v.seed, 1920, 1080, v.D, 400, v.cfg, err), "init: %s", err.c_str())) continue;
         w.cfg.captureActivations = true;   // not a checkpoint key: set it directly
@@ -721,7 +722,7 @@ void testSensorSigns() {
     OceanConfig oc;
     oc.kBuoy = 0.0f;
     oc.wallBand = 0.0f;
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     initQuiet(w, 1301, 240.0f, oc, /*capture*/ true);
     const float D = w.D, R = w.cfg.perceptionRadius, pm = w.ocfg.pitchMax;
     // Fixtures >= 400 apart (> R): each sees only its own food / neighbour.
@@ -829,7 +830,7 @@ void testSensorSigns() {
 void testCurrentSensors() {
     Test t("current_sens");
     for (int waves = 0; waves < 2; ++waves) {
-        SimConfig sc;
+        SimConfig sc = legacyFixtureConfig();
         applyOceanDefaults(sc);
         sc.minPopulation = 0; sc.targetFood = 0; sc.foodSpawnBase = 0.0f; sc.foodSpawnAmp = 0.0f;
         sc.metabolicRate = 0.0f; sc.maxAge = 1e9f; sc.predatorCount = 0;
@@ -841,7 +842,7 @@ void testCurrentSensors() {
         oc.waveSpeed = waves ? 6.0f : 0.0f;
         oc.kBuoy = 0.0f;
         oc.wallBand = 0.0f;
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         rng.seed(1311);
         w.cfg = sc;
         w.ocfg = oc;
@@ -927,7 +928,7 @@ void testWalls() {
         oc.kBuoy = 0.0f;
         oc.vDrag = 0.0f;
         oc.wallBand = v.wallBand;
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         initQuiet(w, 1321, v.D, oc);
         const int i = addFish(w, {500, 500}, v.z, {}, 0.5f);
         const float speed = w.creatures[i].speed, dt = 0.016f;
@@ -962,7 +963,7 @@ void testPredatorEconomy() {
     float energyAfter[2];
     for (int k = 0; k < 2; ++k) {
         const float pmc = k ? 3e-4f : -1.0f;
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         world(w, 1401);
         w.cfg.predatorMoveCost = pmc;
         OceanPredator p;
@@ -983,7 +984,7 @@ void testPredatorEconomy() {
     t.expect(energyAfter[0] != energyAfter[1], "an explicit predatorMoveCost changed nothing");
     // A capture: + predatorMeal when >= 0, else + the prey's reserves.
     for (float meal : {9.0f, -1.0f}) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         world(w, 1402);
         w.cfg.moveCost = 0.0f;   // the prey's reserves stay what they were placed with
         w.cfg.predatorMeal = meal;
@@ -1004,7 +1005,7 @@ void testPredatorEconomy() {
     }
     // Old age: dead the step its age reaches predatorMaxAge, not before.
     for (float age0 : {0.98f, 0.995f}) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         world(w, 1403);
         w.cfg.predatorMaxAge = 1.0f;
         OceanPredator p;
@@ -1024,7 +1025,7 @@ void testPredatorEconomy() {
 // Two adult, well-fed fish wired to pair, one step, under the pairing gates.
 struct GateRun { bool born = false; long draws = -1; long long grace = 0, soft = 0; };
 GateRun pairStep(unsigned seed, int maxPop, float T, float W, float grace, bool farGenomes, bool founders, float age) {
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     initQuiet(w, seed, 240.0f, OceanConfig{});
     w.cfg.maxPopulation = maxPop;
     w.cfg.reproMaxDistance = T;
@@ -1087,7 +1088,7 @@ void testFastTanh() {
         for (int fast = 0; fast < 2; ++fast) {
             OceanConfig oc;
             oc.kBuoy = 0.0f;
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             initQuiet(w, 1601, 240.0f, oc, /*capture*/ true);
             w.cfg.fastTanh = (fast == 1);
             const int i = addFish(w, {500, 500}, 120.0f, {mkGene(false, 0, STEER_Z, wgt)}, 0.5f);
@@ -1107,7 +1108,7 @@ void testCaptureNeutral() {
     const char* cfg = R"({"predatorCount":3,"currentStrength":50,"foodPatches":3})";
     ofp::Fingerprint fp[2];
     for (int k = 0; k < 2; ++k) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         ofp::initWorld(w, 41, 1920, 1080, 240.0f, 300, cfg, err);
         w.cfg.captureActivations = (k == 1);
@@ -1132,7 +1133,7 @@ void testInactiveBrainKeys() {
     ofp::Fingerprint fp[2];
     std::string dump[2];
     for (int k = 0; k < 2; ++k) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(w, 45, 1920, 1080, 240.0f, 300, cfgs[k], err), "config %d refused: %s", k,
                       err.c_str()))
@@ -1157,13 +1158,13 @@ void testInactiveBrainKeys() {
     t.expect(dump[0].size() > 1000 && dump[0] == dump[1], "inactive Stage C keys changed the state dump (%zu vs %zu bytes)",
              dump[0].size(), dump[1].size());
     // the gate is wired: with the brain on, the block is hashed, and its values count
-    SimConfig on;
+    SimConfig on = legacyFixtureConfig();
     on.predatorBrain = true;
     SimConfig on2 = on;
     on2.predatorMutation = 2.0f;
     const OceanConfig oc;
     ofp::Hasher h0, h1, h2;
-    ofp::hashConfig(h0, SimConfig{}, oc);
+    ofp::hashConfig(h0, legacyFixtureConfig(), oc);
     ofp::hashConfig(h1, on, oc);
     ofp::hashConfig(h2, on2, oc);
     t.expect(h0.value() != h1.value() && h1.value() != h2.value(), "the Stage C config block is not hashed with the brain on");
@@ -1191,7 +1192,7 @@ void testEye() {
     {
         OceanConfig oc;
         oc.eye = 1;
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         initQuiet(w, 61, 240.0f, oc, /*capture*/ true);
         const Vec2 P = {600.0f, 500.0f};
         const float z = 120.0f;
@@ -1257,7 +1258,7 @@ void testEye() {
                 std::string cfg = std::string(base);
                 cfg.back() = ',';
                 cfg += eyeOn ? "\"eye\":1}" : "\"eye\":0}";
-                OceanWorld w;
+                OceanWorld w = legacyFixtureWorld<OceanWorld>();
                 std::string err;
                 if (!t.expect(ofp::initWorld(w, 62 + eyeOn, 1920, 1080, 240.0f, 500, cfg.c_str(), err),
                               "init: %s", err.c_str()))
@@ -1308,7 +1309,7 @@ void testEye() {
             OceanConfig oc;
             oc.eye = k ? 1 : 0;
             oc.eyeCode = (k == 2) ? kEyeCodeAll : (k == 3) ? kEyeCodeMax : 0;
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             initQuiet(w, 64, 240.0f, oc, /*capture*/ true);
             w.cfg.predatorCount = 3;
             for (int j = 0; j < 400; ++j) {
@@ -1364,7 +1365,7 @@ void testEyeOnly() {
         oc.eye = eye;
         oc.eyeOnly = eyeOnly;
         oc.eyeCode = eyeCode;
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         initQuiet(w, 65, 240.0f, oc, /*capture*/ true, toroidal);
         w.cfg.maxNeighbors = maxNeighbors;
         w.cfg.predatorCount = 3;
@@ -1546,7 +1547,7 @@ void testEyeCode() {
                   kEyeCodeNoFood | kEyeCodeAll, kEyeCodeCloaks | kEyeCodeOpponent})
         vs.push_back({c, 1});   // eye-only: the cloaked kind's query is skipped
     for (const V& vv : vs) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         const int v = build(w, vv.code, vv.eyeOnly);
         t.expect((int)w.creatures.size() == 1 + 7 && (int)w.food.size() + (int)w.predators.size() == nObj - 7,
                  "scene has %zu fish, %zu food, %zu predators", w.creatures.size(), w.food.size(), w.predators.size());
@@ -1604,7 +1605,7 @@ void testEyeCode() {
         OceanConfig oc;
         oc.eye = 1;
         oc.eyeCode = code;
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         initQuiet(w, 67, 240.0f, oc, /*capture*/ true);
         const int v = addFish(w, P, z, {}, 0.5f);
         w.creatures[v].vel = {1.0f, 0.0f};
@@ -1628,7 +1629,7 @@ void testEyeCode() {
     {
         long fishSteps = 0, occupied = 0, slots = 0;
         for (int code : {kEyeCodeSummed, kEyeCodeAll, kEyeCodeFaded | kEyeCodeOpponent}) {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             std::string err;
             char cfg[200];
             std::snprintf(cfg, sizeof cfg,
@@ -1704,7 +1705,7 @@ void testEye() {
     for (int c = 1; c <= kEyeCodeMax; ++c) { oc.eyeCode = c; t.expect(!oceanConfigValid(oc), "eyeCode = %d accepted by a build without the eye", c); }
 #ifndef OCEAN_TESTS_NO_SHIM
     t.expect(oc_init(69, 1920, 1080, 240.0, 50, R"({"eyeCode":1})") == 0, "oc_init eyeCode 1 accepted without the eye");
-    t.expect(oc_init(69, 1920, 1080, 240.0, 50, nullptr) == 1 && oc_set_param("eyeCode", 4.0) == 0,
+    t.expect(oc_init(69, 1920, 1080, 240.0, 50, "{}") == 1 && oc_set_param("eyeCode", 4.0) == 0,
              "oc_set_param eyeCode 4 accepted without the eye");
 #endif
     t.expect(NUM_SENSES == 46, "NUM_SENSES %d, expected 46", (int)NUM_SENSES);
@@ -1741,7 +1742,7 @@ void testFoodLife() {
     {
         OceanConfig oc;
         oc.foodLife = kOceanMaxFoodLife;
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         initQuiet(w, 31, 240.0f, oc);
         const float ages[] = {kOceanMaxFoodLife - 0.0625f, 2048.0f, 3000.0f};
         for (float a : ages) {
@@ -1769,7 +1770,7 @@ void testFoodLife() {
     for (int on = 0; on < 2; ++on) {
         OceanConfig oc;
         oc.foodLife = on ? 1.0f : 0.0f;
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         initQuiet(w, 26, 240.0f, oc);
         const float ages[] = {0.0f, 0.25f, 0.5f, 0.9f, 0.99f};
         for (float a : ages) {
@@ -1801,7 +1802,7 @@ void testFoodLife() {
     }
     // The first stock's ages are spread over [0, foodLife); spawned items start at 0.
     {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         t.expect(ofp::initWorld(w, 27, 1920, 1080, 240.0f, 0,
                                 R"({"foodLife":8,"targetFood":2000,"foodSpawnBase":3,"foodSpawnAmp":0,"minPopulation":0})", err),
@@ -1827,7 +1828,7 @@ void testFoodLife() {
     // step (the cap used to count the expired items until the end-of-step
     // erase: one replacement a step, a stock of 1). Off: the cap holds 2.
     for (int on = 0; on < 2; ++on) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         const char* cfg = on ? R"({"minPopulation":0,"targetFood":1,"foodSpawnBase":2,"foodSpawnAmp":0,"foodLife":0.016})"
                              : R"({"minPopulation":0,"targetFood":1,"foodSpawnBase":2,"foodSpawnAmp":0})";
@@ -1847,7 +1848,7 @@ void testFoodLife() {
     }
     // Draws do not depend on foodLife (spawn cap not reached).
     {
-        OceanWorld a, b;
+        OceanWorld a = legacyFixtureWorld<OceanWorld>(); OceanWorld b = legacyFixtureWorld<OceanWorld>();
         std::string err;
         ofp::initWorld(a, 28, 1920, 1080, 240.0f, 0, R"({"targetFood":10000,"minPopulation":0})", err);
         ofp::initWorld(b, 28, 1920, 1080, 240.0f, 0, R"({"targetFood":10000,"minPopulation":0,"foodLife":2})", err);
@@ -1864,7 +1865,7 @@ void testFoodLife() {
     // Switched off live, the ages stay (and matter if it comes back on): the
     // fingerprint must still see them.
     {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         ofp::initWorld(w, 29, 1920, 1080, 240.0f, 0, R"({"foodLife":8,"targetFood":300,"minPopulation":0})", err);
         for (int s = 0; s < 20; ++s) w.update(dt);
@@ -1888,7 +1889,7 @@ void testRemovedNonFinite() {
     Test t("nonfinite_rm");
     const float inf = std::numeric_limits<float>::infinity();
     {   // a fish
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         initQuiet(w, 1501, 240.0f, OceanConfig{});
         w.cfg.minSpeed = w.cfg.maxSpeed = 30.0f;
         w.cfg.moveCost = 1e38f;
@@ -1900,7 +1901,7 @@ void testRemovedNonFinite() {
                  w.creatures.size(), w.totalDeathsStarvation, ofp::countNonFinite(w), w.totalNonFiniteRemoved);
     }
     {   // a predator
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         initQuiet(w, 1502, 240.0f, OceanConfig{});
         w.cfg.predatorEconomy = true;
         w.cfg.predatorMoveCost = 1e38f;
@@ -1917,7 +1918,7 @@ void testRemovedNonFinite() {
                  w.predators.size(), w.totalPredatorDeathsStarvation, ofp::countNonFinite(w), w.totalNonFiniteRemoved);
     }
     {   // a food item of infinite size, eaten
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         initQuiet(w, 1503, 240.0f, OceanConfig{});
         addFish(w, {600.0f, 500.0f}, 120.0f, {}, 0.5f);
         OceanFood f;
@@ -1931,7 +1932,7 @@ void testRemovedNonFinite() {
                  w.totalFoodEaten, ofp::countNonFinite(w), w.totalNonFiniteRemoved);
     }
     {   // finite deaths (starvation, predation, predator economy) count nothing
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (t.expect(ofp::initWorld(w, 1504, 1920, 1080, 240.0f, 300,
                                     R"({"predatorCount":4,"predatorEconomy":true,"predatorMinPopulation":2,"metabolicRate":3})", err),
@@ -1944,7 +1945,7 @@ void testRemovedNonFinite() {
             const ofp::Fingerprint fp = ofp::fingerprint(w);
             w.totalNonFiniteRemoved = 7;
             t.expect(ofp::fingerprint(w) == fp, "totalNonFiniteRemoved changed the fingerprint (it is a diagnostic)");
-            ofp::initWorld(w, 1504, 1920, 1080, 240.0f, 10, nullptr, err);
+            ofp::initWorld(w, 1504, 1920, 1080, 240.0f, 10, "{}", err);
             t.expect(w.totalNonFiniteRemoved == 0, "init kept totalNonFiniteRemoved %lld", w.totalNonFiniteRemoved);
         }
     }
@@ -1952,7 +1953,7 @@ void testRemovedNonFinite() {
 
 std::vector<ofp::Fingerprint> runPrints(unsigned seed, const char* cfg, int pop, int steps, int every) {
     std::vector<ofp::Fingerprint> out;
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     std::string err;
     if (!ofp::initWorld(w, seed, 1920, 1080, 240.0f, pop, cfg, err)) return out;
     out.push_back(ofp::fingerprint(w));
@@ -1965,7 +1966,7 @@ std::vector<ofp::Fingerprint> runPrints(unsigned seed, const char* cfg, int pop,
 
 void testReproducible() {
     Test t("reproducible");
-    const char* cfgs[] = {nullptr,
+    const char* cfgs[] = {"{}",
                           R"({"predatorCount":5,"predatorEconomy":true,"predatorInheritance":true,"currentStrength":70,"foodDrift":true,"foodPatches":5,"foodDepthMode":1,"toroidal":true,"maxNeighbors":7,"bodyModel":true})"};
     for (const char* cfg : cfgs) {
         const auto a = runPrints(51, cfg, 300, 1000, 100);
@@ -1978,7 +1979,7 @@ void testReproducible() {
     }
     // The hash sees a 1-ulp change in each section (and only that section),
     // including the private state the harness reads through ofp::peek.
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     std::string err;
     ofp::initWorld(w, 53, 1920, 1080, 240.0f, 200,
                    R"({"predatorCount":2,"currentStrength":40,"foodPatches":3,"foodDepthMode":1})", err);
@@ -2075,7 +2076,7 @@ void testRadii() {
     t.expect(std::isfinite(big * big) && !std::isfinite(18446744073709551616.0f * 18446744073709551616.0f),
              "2^64 is not the float square's overflow bound");
     for (const Key& k : keys) {
-        SimConfig c;
+        SimConfig c = legacyFixtureConfig();
         applyOceanDefaults(c);
         t.expect(OceanWorld::radiusError(c, 1920, 1080).empty(), "defaults refused");
         for (float bad : {1e20f, 18446744073709551616.0f, 1e38f, std::numeric_limits<float>::infinity(),
@@ -2091,7 +2092,7 @@ void testRadii() {
 #ifndef OCEAN_TESTS_NO_SHIM
     // oc_init refuses each (and keeps the previous world); the largest accepted
     // value is accepted.
-    if (t.expect(oc_init(91, 1920, 1080, 240.0, 60, nullptr) == 1, "oc_init: %s", oc_last_error())) {
+    if (t.expect(oc_init(91, 1920, 1080, 240.0, 60, "{}") == 1, "oc_init: %s", oc_last_error())) {
         oc_step(5);
         const ofp::Fingerprint before = ofp::fingerprint(*g_world);
         std::string firstError;
@@ -2125,7 +2126,7 @@ void testRadii() {
     // reads 0.
     {
         const float cap = 1e6f;
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         char cfg[160];
         std::snprintf(cfg, sizeof cfg, R"({"perceptionRadius":%.9g,"eye":1,"predatorCount":2,"targetFood":100})",
@@ -2188,9 +2189,9 @@ void testReset() {
     // included) are taken while the rng is the harness's — before the shim
     // touches it — and the shim's are compared against those snapshots: one
     // extra draw anywhere in oc_init / oc_step, even after its last step, fails.
-    for (const char* c : {(const char*)nullptr, cfg,
+    for (const char* c : {"{}", cfg,
                           R"({"pitchMax":3,"vDrag":0,"wallBand":80,"buoyMutation":0.4,"toroidal":true,"bodyModel":true,"triangularMotion":true})"}) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(w, 78, 1600, 900, 300.0f, 250, c, err), "initWorld: %s", err.c_str())) continue;
         const ofp::Fingerprint h0 = ofp::fingerprint(w);
@@ -2216,19 +2217,19 @@ void testReset() {
     // exactly: the reused world differs from a fresh one in that state and in
     // nothing else.
     {
-        OceanWorld a;
+        OceanWorld a = legacyFixtureWorld<OceanWorld>();
         std::string err;
-        ofp::initWorld(a, 79, 1920, 1080, 240.0f, 200, nullptr, err);
+        ofp::initWorld(a, 79, 1920, 1080, 240.0f, 200, "{}", err);
         const ofp::Fingerprint a0 = ofp::fingerprint(a);
         for (int s = 0; s < 200; ++s) a.update(0.016f);
         const unsigned long long frameBefore = a.frame;
         const std::uint64_t idBefore = a.nextId_;
         const long long birthsBefore = a.totalBirths, deathsBefore = a.totalDeaths;
         const std::size_t windowBefore = a.reproWindow_.size();
-        ofp::initWorld(a, 79, 1920, 1080, 240.0f, 200, nullptr, err);
+        ofp::initWorld(a, 79, 1920, 1080, 240.0f, 200, "{}", err);
         const ofp::Fingerprint a1 = ofp::fingerprint(a);
-        OceanWorld b;
-        ofp::initWorld(b, 79, 1920, 1080, 240.0f, 200, nullptr, err);
+        OceanWorld b = legacyFixtureWorld<OceanWorld>();
+        ofp::initWorld(b, 79, 1920, 1080, 240.0f, 200, "{}", err);
         const ofp::Fingerprint b0 = ofp::fingerprint(b);
         t.expect(b0 == a0, "a fresh OceanWorld re-inited from the same seed does not replay");
         t.expect(a.frame == frameBefore && a.nextId_ == idBefore + 200 && a.totalBirths == birthsBefore &&
@@ -2271,7 +2272,7 @@ BirthResult runBirth(unsigned seed, float m, float b1, float b2, float z1, float
                      bool toroidal = false, float D = 240.0f) {
     OceanConfig oc;
     oc.buoyMutation = m;
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     initQuiet(w, seed, D, oc, false, toroidal);
     const std::vector<Gene> g = {mkGene(false, 0, INTERACT_REPRODUCE, kStrong)};
     const int i1 = addFish(w, p1, z1, g, b1), i2 = addFish(w, p2, z2, g, b2);
@@ -2364,7 +2365,7 @@ void testDrawsMotion() {
     add("triangular (no MOVE_RANDOM)", [](OceanConfig&) {}, 240.0f, true);
     add("steerFrame 1", [](OceanConfig& o) { o.steerFrame = 1; });
     for (const V& v : vs) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         initQuiet(w, 61, v.D, v.oc);
         w.cfg.triangularMotion = v.tri;
         int nRandom = 0;
@@ -2418,7 +2419,7 @@ void testDrawsPredators() {
     // Wander only (no fish): two draws per predator per step, whatever its depth / pitch / D.
     for (float D : {10.0f, 240.0f, 3000.0f}) {
         for (bool econ : {false, true}) {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             initQuiet(w, 71, D, OceanConfig{});
             w.cfg.predatorEconomy = econ;
             w.cfg.predatorMetabolism = 0.0f;   // nobody starves, nobody buds
@@ -2442,7 +2443,7 @@ void testDrawsPredators() {
     // Buds: four draws each (position x2, heading, depth), six with inheritance.
     for (bool tor : {false, true}) {
         for (bool inherit : {false, true}) {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             initQuiet(w, 72, 240.0f, OceanConfig{}, false, tor);
             w.cfg.predatorEconomy = true;
             w.cfg.predatorInheritance = inherit;
@@ -2465,7 +2466,7 @@ void testDrawsPredators() {
     }
     // Floor refill: everyone starves this step; four draws per refilled predator.
     {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         initQuiet(w, 73, 240.0f, OceanConfig{});
         w.cfg.predatorEconomy = true;
         w.cfg.predatorMinPopulation = 5;
@@ -2496,7 +2497,7 @@ void testDrawsFood() {
         OceanConfig oc;
         oc.foodDepthMode = v.mode;
         oc.foodDepthSpread = v.spread;
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         initQuiet(w, 81, 240.0f, oc);
         w.cfg.foodPatches = v.patches;
         w.init(1920, 1080, 240.0f, 0);   // re-init so the patches (and their depths) are drawn
@@ -2554,7 +2555,7 @@ void testDivergence() {
     OceanConfig oc;
     oc.waveSpeed = 6.0f;
     oc.deepCurrent = true;
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     initQuiet(w, 301, 240.0f, oc, false, false, /*current*/ 40.0f);
     for (int s = 0; s < 37; ++s) w.update(0.016f);   // the clocks run: phases != 0
     const float D = w.D, b = std::min(oc.waveBand, 0.25f * D);
@@ -2663,7 +2664,7 @@ void testFlowTables() {
          120.0f, 8},
     };
     for (const C& c : cs) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(w, 1501, 1920, 1080, 240.0f, 0, c.cfg, err), "%s: %s", c.name, err.c_str())) continue;
         // Phase 0 is before the first advance: the centres are 0 there
@@ -2707,7 +2708,7 @@ void testFlowTables() {
         {"D 10.37, band 1.7, speed 50", 1920, 1080, 10.37f, R"({"waveSpeed":50,"waveBand":1.7,"waveGravity":5000})", 50.0f},
     };
     for (const WV& v : wv) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(w, 1502, v.W, v.H, v.D, 0, v.cfg, err), "%s: %s", v.name, err.c_str())) continue;
         const float D = w.D, b = std::min(w.ocfg.waveBand, 0.25f * D);
@@ -2763,7 +2764,7 @@ void testFlowTables() {
     // exact u_x 2.0719101; with the rise integrated between float-rounded nodes
     // the table gave 2.0772154 (0.0053 off, ~24x the budget).
     {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (t.expect(ofp::initWorld(w, 1507, 1920, 1080, 240.0f, 0, R"({"waveSpeed":6,"waveBand":1.01})", err), "repro: %s",
                      err.c_str())) {
@@ -2784,7 +2785,7 @@ void testFlowTables() {
     // vertically), divergence-free for the interpolants themselves; what is
     // left is truncation inside cells and roundoff.
     {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         ofp::initWorld(w, 1504, 1920, 1080, 240.0f, 0, kE1PresetJson, err);
         for (int s = 0; s < 37; ++s) w.update(0.016f);
@@ -2819,7 +2820,7 @@ void testFlowTables() {
     // ---- the rebuild rules: live knobs, keys checked inside OceanWorld ----
     // (A direct config assignment, as the harness driver's --set makes.)
     {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         ofp::initWorld(w, 1506, 1920, 1080, 240.0f, 0, kE1PresetJson, err);
         for (int s = 0; s < 20; ++s) w.update(0.016f);
@@ -2859,7 +2860,7 @@ void testFlowTables() {
 
     // ---- dispatch: off flowE1() (sizeDrift alone reaches flowAt) the exact path ----
     {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         ofp::initWorld(w, 1508, 1920, 1080, 240.0f, 0, R"({"currentStrength":40,"sizeDrift":true})", err);
         for (int s = 0; s < 5; ++s) w.update(0.016f);
@@ -2887,7 +2888,7 @@ void testE1Buoyancy() {
     oc.sizeDrift = true;
     oc.sizeFight = true;
     oc.mouthGate = true;
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     initQuiet(w, 311, 240.0f, oc);
     struct F { int idx; float target; };
     const F fs[] = {
@@ -2924,7 +2925,7 @@ void testDrift() {
         oc.sizeDrift = sized;
         oc.kBuoy = 0.0f;
         oc.wallBand = 0.0f;
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         initQuiet(w, 401, 240.0f, oc, false, false, /*current*/ 60.0f);
         w.cfg.minSpeed = 0.0f;   // no swimming: the flow is all that moves them
         for (int s = 0; s < 20; ++s) w.update(0.016f);
@@ -2998,7 +2999,7 @@ void testCosts() {
                 oc.depthCostScaled = scaled;
                 oc.cHold = on ? 0.05f : 0.0f;
                 oc.cPress = on ? 0.03f : 0.0f;
-                OceanWorld w;
+                OceanWorld w = legacyFixtureWorld<OceanWorld>();
                 initQuiet(w, 501, D, oc);
                 w.cfg.metabolicRate = 1.5f;
                 w.cfg.geneCost = 0.01f;
@@ -3122,7 +3123,7 @@ void testMouth() {
             oc.kMouth = v.kMouth;
             oc.kBuoy = 0.0f;
             oc.wallBand = 0.0f;
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             initQuiet(w, 701, 240.0f, oc, /*capture*/ true);
             w.cfg.minSpeed = 0.0f;
             const int i = addFish(w, {500, 500}, 100.0f, {}, 100.0f / 240.0f);
@@ -3148,7 +3149,7 @@ void testMouth() {
                          c.foodReserves);
             }
             // Smell: a lone too-big particle is no food to this fish.
-            OceanWorld w2;
+            OceanWorld w2 = legacyFixtureWorld<OceanWorld>();
             initQuiet(w2, 702, 240.0f, oc, true);
             w2.cfg.minSpeed = 0.0f;
             const int j = addFish(w2, {500, 500}, 100.0f, {}, 100.0f / 240.0f);
@@ -3169,7 +3170,7 @@ void testMouth() {
 // Fingerprints every 100 steps of a world built from cfg (the harness's way).
 std::vector<ofp::Fingerprint> runPrintsCfg(unsigned seed, const std::string& cfg, int pop, int steps) {
     std::vector<ofp::Fingerprint> out;
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     std::string err;
     if (!ofp::initWorld(w, seed, 1920, 1080, 240.0f, pop, cfg.c_str(), err)) return out;
     out.push_back(ofp::fingerprint(w));
@@ -3230,7 +3231,7 @@ void testE1Bounds() {
     };
     long fishSteps = 0, foodMoved = 0;
     for (const V& v : vs) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(w, v.seed, 1920, 1080, v.D, 300, v.cfg, err), "%s: %s", v.name, err.c_str())) continue;
         for (int s = 1; s <= 1200; ++s) {
@@ -3271,7 +3272,7 @@ void testDrawsE1() {
     oc.cHold = 0.3f;
     oc.cPress = 0.2f;
     oc.lightEnabled = true;
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     initQuiet(w, 801, 240.0f, oc, false, false, /*current*/ 50.0f);
     w.cfg.foodDrift = true;
     w.cfg.predatorCount = 4;
@@ -3318,7 +3319,7 @@ void testDrawsE1() {
         long draws[2] = {-1, -1};
         for (int on = 0; on < 2; ++on) {
             OceanConfig o = on ? oc : OceanConfig{};
-            OceanWorld wb;
+            OceanWorld wb = legacyFixtureWorld<OceanWorld>();
             initQuiet(wb, seed, 240.0f, o, false, false, 30.0f);
             const std::vector<Gene> gg = {mkGene(false, 0, INTERACT_REPRODUCE, kStrong)};
             const int i1 = addFish(wb, {960, 540}, 100.0f, gg, 0.4f), i2 = addFish(wb, {961, 541}, 110.0f, gg, 0.5f);
@@ -3341,7 +3342,7 @@ void testLight() {
     oc.lightEnabled = true;
     oc.L0 = 1.7f;
     oc.kWater = 0.006f;
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     initQuiet(w, 901, 240.0f, oc);
     t.expect(w.lightAt(0.0f) == 1.7f, "lightAt(0) %.9g != L0", w.lightAt(0.0f));
     float prev = w.lightAt(0.0f);
@@ -3360,7 +3361,7 @@ void testLight() {
     {
         OceanConfig od = oc;
         od.kWater = 1.0f;
-        OceanWorld wd;
+        OceanWorld wd = legacyFixtureWorld<OceanWorld>();
         initQuiet(wd, 903, 240.0f, od);
         t.expect(wd.lightAt(18.0f) > 0.0f && 1.0f + evomath::expm1f(-18.0f) == 0.0f, "lightAt(18) at kWater 1: %.9g",
                  (double)wd.lightAt(18.0f));
@@ -3381,7 +3382,7 @@ void testLight() {
     t.expect(oc_light_enabled() == 1 && oc_light_l0() == 2.5 && oc_light_kwater() == (double)0.01f, "light exports %d %g %g",
              oc_light_enabled(), oc_light_l0(), oc_light_kwater());
     t.expect(oc_set_param("lightEnabled", 0.0) == 1 && oc_light_enabled() == 0, "lightEnabled 0 via oc_set_param");
-    t.expect(oc_init(902, 1920, 1080, 240.0, 50, nullptr) == 1 && oc_light_enabled() == 0, "the default page has light off");
+    t.expect(oc_init(902, 1920, 1080, 240.0, 50, "{}") == 1 && oc_light_enabled() == 0, "the default page has light off");
 #endif
 }
 
@@ -3501,13 +3502,13 @@ void testRanges() {
         t.expect(ofp::countNonFinite(*g_world) == 0, "%s: non-finite state after 300 steps", c);
     }
     // The sea's depth (oc_init's argument): [10, 100000].
-    refused += t.expect(oc_init(1003, 1920, 1080, 100001.0, 50, nullptr) == 0, "depth 100001 accepted");
+    refused += t.expect(oc_init(1003, 1920, 1080, 100001.0, 50, "{}") == 0, "depth 100001 accepted");
     {
-        const int initOk = oc_init(1003, 1920, 1080, 100000.0, 50, nullptr);
+        const int initOk = oc_init(1003, 1920, 1080, 100000.0, 50, "{}");
         accepted += t.expect(initOk == 1, "depth 100000 refused: %s", oc_last_error());
     }
     // Live: refused as stored, the world unchanged.
-    t.expect(oc_init(1004, 1920, 1080, 240.0, 100, nullptr) == 1, "oc_init");
+    t.expect(oc_init(1004, 1920, 1080, 240.0, 100, "{}") == 1, "oc_init");
     const ofp::Fingerprint before = ofp::fingerprint(*g_world);
     struct S { const char* k; double v; };
     for (const S& s : {S{"kBuoy", 1e37}, S{"kBuoy", 1000.5}, S{"waveSpeed", 101}, S{"waveBand", 0.5}, S{"mouthGate", 0.5},
@@ -3576,7 +3577,7 @@ void testShimBools() {
         // Only the new policy bool needs a coherent v2 object for acceptance.
         if (std::strcmp(key, "biasGenes") == 0) {
             for (const auto& g : good) {
-                SimConfig sc;
+                SimConfig sc = legacyFixtureConfig();
                 OceanConfig oc;
                 set(sc, oc, !g.second);
                 std::string err;
@@ -3587,7 +3588,7 @@ void testShimBools() {
             }
         } else
         for (const auto& g : good) {
-            SimConfig sc;
+            SimConfig sc = legacyFixtureConfig();
             OceanConfig oc;
             set(sc, oc, !g.second);   // the opposite first: the read must set it
             std::string err;
@@ -3597,7 +3598,7 @@ void testShimBools() {
         }
         for (const char* b : bad)
             for (int form = 0; form < 3; ++form) {   // alone, after a good occurrence, before one
-                SimConfig sc;
+                SimConfig sc = legacyFixtureConfig();
                 OceanConfig oc;
                 const bool before = get(sc, oc);
                 const SimConfig policyBefore = sc;
@@ -3672,7 +3673,7 @@ void testShimInts() {
         const bool policyInt = k.m == &SimConfig::genomeVersion || k.m == &SimConfig::hiddenNeurons ||
                                k.m == &SimConfig::brainEvalVersion;
         auto checkPolicyInt = [&](const char* token, int value) {
-            SimConfig sc, before;
+            SimConfig sc = legacyFixtureConfig(), before = legacyFixtureConfig();
             OceanConfig oc;
             std::string err;
             const bool accepted = k.m == &SimConfig::hiddenNeurons ? value == 12 : value == 1 || value == 2;
@@ -3705,7 +3706,7 @@ void testShimInts() {
                 checkPolicyInt(v.first, v.second);
                 continue;
             }
-            SimConfig sc;
+            SimConfig sc = legacyFixtureConfig();
             OceanConfig oc;
             std::string err;
             const std::string j = std::string("{\"") + k.key + "\":" + v.first + "}";
@@ -3714,7 +3715,7 @@ void testShimInts() {
         }
         for (const char* v : {"0.5", "3.75", "-3.75", "1e-300", "2147483647.5", "-2147483648.5", "2147483648", "-2147483649",
                               "1e300", "-1e300", "1e999"}) {
-            SimConfig sc, before;
+            SimConfig sc = legacyFixtureConfig(), before = legacyFixtureConfig();
             OceanConfig oc;
             std::string err;
             const std::string j = std::string("{\"") + k.key + "\":" + v + "}";
@@ -3729,7 +3730,7 @@ void testShimInts() {
         for (const char* v : {"0.5", "3.75", "-3.75", "1e-300", "2147483647.5", "-2147483648.5", "2147483648", "-2147483649",
                               "1e300", "-1e300", "1e999", good}) {
             for (int form = 0; form < 2; ++form) {
-                SimConfig sc, before;
+                SimConfig sc = legacyFixtureConfig(), before = legacyFixtureConfig();
                 OceanConfig oc;
                 std::string err;
                 const std::string kg = std::string("\"") + k.key + "\":" + good;
@@ -3763,7 +3764,7 @@ void testShimInts() {
 
     // oc_set_param: an int knob reaches the reader as its exact integer.
     {
-        const int initRc = oc_init(1302, 1920, 1080, 240.0, 100, nullptr);
+        const int initRc = oc_init(1302, 1920, 1080, 240.0, 100, "{}");
         t.expect(initRc == 1, "oc_init: %s", oc_last_error());
     }
     for (const char* k : {"maxPopulation", "predatorMaxPopulation", "minPopulation"}) {
@@ -3791,7 +3792,7 @@ void testShimInts() {
                           R"({"pickupRadius":1e7})", R"({"interactRadius":1e7})", R"({"predatorCaptureRadius":1e7})"})
         t.expect(oc_init(1303, 1920, 1080, 240.0, 50, c) == 0, "%s accepted", c);
     {
-        const int initRc = oc_init(1304, 1920, 1080, 240.0, 100, nullptr);
+        const int initRc = oc_init(1304, 1920, 1080, 240.0, 100, "{}");
         t.expect(initRc == 1, "oc_init: %s", oc_last_error());
     }
     const ofp::Fingerprint before = ofp::fingerprint(*g_world);
@@ -3820,7 +3821,7 @@ void testShimInts() {
     // size allocations have ceilings: refused (the world kept), live too; just
     // under, accepted.
     {
-        const int initRc = oc_init(1306, 1920, 1080, 240.0, 50, nullptr);
+        const int initRc = oc_init(1306, 1920, 1080, 240.0, 50, "{}");
         t.expect(initRc == 1, "oc_init: %s", oc_last_error());
     }
     const ofp::Fingerprint kept = ofp::fingerprint(*g_world);
@@ -3845,13 +3846,13 @@ void testShimInts() {
                      oc_last_error());
     }
     {   // the probe's builder too (tools/ocean_probe.cpp: the same clamp, then the radius check)
-        OceanWorld pw;
+        OceanWorld pw = legacyFixtureWorld<OceanWorld>();
         const std::string perr = probeInitWorld(pw, 1307, 1920, 1080, 240.0, 50, false, R"({"perceptionRadius":-1e400})");
         refusedNew += t.expect(perr.find("perceptionRadius") != std::string::npos, "the probe took perceptionRadius -1e400 (%s)",
                                perr.c_str());
     }
     const struct { int W, H, pop; const char* cfg; } dims[] = {
-        {100001, 1080, 50, nullptr}, {1920, 100001, 50, nullptr}, {1920, 1080, 100001, nullptr}, {99, 1080, 50, nullptr},
+        {100001, 1080, 50, "{}"}, {1920, 100001, 50, "{}"}, {1920, 1080, 100001, "{}"}, {99, 1080, 50, "{}"},
         {6000, 3000, 50, R"({"perceptionRadius":1,"interactRadius":1,"pickupRadius":1})"},   // 18M grid cells > 2^24
     };
     for (const auto& dm : dims) {
@@ -3877,13 +3878,13 @@ void testShimInts() {
                                  initRc ? (double)g_world->cfg.perceptionRadius : 0.0, oc_last_error());
     }
     {
-        const int initRc = oc_init(1308, 100000, 1080, 240.0, 50, nullptr);
+        const int initRc = oc_init(1308, 100000, 1080, 240.0, 50, "{}");
         acceptedEdge += t.expect(initRc == 1, "a 100000 x 1080 world refused: %s", oc_last_error());
         const int setRc = oc_set_param("minPopulation", 100000.0);
         acceptedEdge += t.expect(setRc == 1, "oc_set_param(minPopulation, 100000) refused: %s", oc_last_error());
     }
     {
-        const int initRc = oc_init(1309, 1920, 1080, 240.0, 50, nullptr);   // release the big worlds
+        const int initRc = oc_init(1309, 1920, 1080, 240.0, 50, "{}");   // release the big worlds
         t.expect(initRc == 1, "oc_init: %s", oc_last_error());
     }
     t.note("non-finite floats / allocation ceilings: %d refused, %d at the edge accepted", refusedNew, acceptedEdge);
@@ -3932,13 +3933,13 @@ void testMotionBounds() {
         }
     }
     t.expect(oc_init(1404, 1920, 1080, 240.0, 40, R"({"triangularMotion":true,"maxTurnRate":3e38})") == 0, "maxTurnRate 3e38 accepted");
-    t.expect(oc_init(1405, 1920, 1080, 240.0, 10, nullptr) == 1, "oc_init: %s", oc_last_error());   // leave a small world
+    t.expect(oc_init(1405, 1920, 1080, 240.0, 10, "{}") == 1, "oc_init: %s", oc_last_error());   // leave a small world
 }
 #endif
 
 void testE1Hash() {
     Test t("e1_hash");
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     std::string err;
     ofp::initWorld(w, 1101, 1920, 1080, 240.0f, 150, R"({"waveSpeed":5,"deepCurrent":true,"currentStrength":30,"predatorCount":2})", err);
     for (int s = 0; s < 40; ++s) w.update(0.016f);
@@ -3958,13 +3959,13 @@ void testE1Hash() {
     { const float keep = w.food[3].size; w.food[3].size = 1.5f; only("food size", &ofp::Fingerprint::food); w.food[3].size = keep; }
     t.expect(ofp::fingerprint(w) == base, "restoring did not restore the hash");
     // The wave clock is in ctr (and moves the sampled flow in cur).
-    OceanWorld w2;
+    OceanWorld w2 = legacyFixtureWorld<OceanWorld>();
     ofp::initWorld(w2, 1101, 1920, 1080, 240.0f, 150, R"({"waveSpeed":5,"deepCurrent":true,"currentStrength":30,"predatorCount":2})", err);
     for (int s = 0; s < 40; ++s) w2.update(0.016f);
     t.expect(ofp::fingerprint(w2) == base, "same world twice differs");
     // An OFF world never hashes E1: a fresh preview world == its own print (no 0xE1 tails).
-    OceanWorld w3;
-    ofp::initWorld(w3, 1102, 1920, 1080, 240.0f, 100, nullptr, err);
+    OceanWorld w3 = legacyFixtureWorld<OceanWorld>();
+    ofp::initWorld(w3, 1102, 1920, 1080, 240.0f, 100, "{}", err);
     for (int s = 0; s < 30; ++s) w3.update(0.016f);
     t.expect(!w3.waveClockStarted() && !w3.flowE1() && oceanE1AtDefaults(w3.ocfg), "a preview world has E1 state");
 }
@@ -4000,8 +4001,8 @@ void testLazyWaves() {
     };
     // Waves off (the preview; a deep current alone, flowE1 on): never prepared,
     // whatever the step or the flow readers evaluate.
-    for (const char* cfg : {(const char*)nullptr, R"({"deepCurrent":true,"currentStrength":30,"foodDrift":true})"}) {
-        OceanWorld w;
+    for (const char* cfg : {"{}", R"({"deepCurrent":true,"currentStrength":30,"foodDrift":true})"}) {
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         ofp::initWorld(w, 1701, 1920, 1080, 240.0f, 100, cfg, err);
         t.expect(unprepared(w), "%s: waves prepared at init with the waves off", cfg ? cfg : "preview");
         const std::uint64_t geo0 = ofp::fingerprint(w).geo;
@@ -4020,13 +4021,13 @@ void testLazyWaves() {
     // state before the step but for geo, and every section equal after it.
     const char* on = R"({"waveSpeed":6,"deepCurrent":true,"currentStrength":30,"foodDrift":true,"predatorCount":2})";
     const char* off = R"({"waveSpeed":0,"deepCurrent":true,"currentStrength":30,"foodDrift":true,"predatorCount":2})";
-    OceanWorld a;
+    OceanWorld a = legacyFixtureWorld<OceanWorld>();
     ofp::initWorld(a, 1702, 1920, 1080, 240.0f, 150, on, err);
     t.expect(!unprepared(a), "waves on at init: not prepared");
     const ofp::Fingerprint a0 = ofp::fingerprint(a);
     for (int s = 0; s < 200; ++s) a.update(0.016f);
     const ofp::Fingerprint a1 = ofp::fingerprint(a);
-    OceanWorld b;
+    OceanWorld b = legacyFixtureWorld<OceanWorld>();
     ofp::initWorld(b, 1702, 1920, 1080, 240.0f, 150, off, err);
     b.ocfg.waveSpeed = 6.0f;
     t.expect(unprepared(b), "switched on directly: prepared before anything read the flow");
@@ -4038,7 +4039,7 @@ void testLazyWaves() {
     t.expect(ofp::fingerprint(b) == a1, "lazy vs eager after 200 steps: the states differ");
     // Switched on live at step 100 (the step prepares them; no reader first),
     // then off: prepared once, the modes and the stopped clock kept.
-    OceanWorld c;
+    OceanWorld c = legacyFixtureWorld<OceanWorld>();
     ofp::initWorld(c, 1703, 1920, 1080, 240.0f, 100, off, err);
     for (int s = 0; s < 100; ++s) c.update(0.016f);
     t.expect(unprepared(c), "off for 100 steps: prepared");
@@ -4055,10 +4056,10 @@ void testLazyWaves() {
     t.expect(kept, "switched off: the modes or the stopped clock were not kept");
     // A reused world re-initialised with the waves off is unprepared again
     // (its geo == a fresh world's).
-    OceanWorld fresh;
-    ofp::initWorld(fresh, 1704, 1920, 1080, 240.0f, 80, nullptr, err);
+    OceanWorld fresh = legacyFixtureWorld<OceanWorld>();
+    ofp::initWorld(fresh, 1704, 1920, 1080, 240.0f, 80, "{}", err);
     const std::uint64_t freshGeo = ofp::fingerprint(fresh).geo;
-    ofp::initWorld(a, 1704, 1920, 1080, 240.0f, 80, nullptr, err);
+    ofp::initWorld(a, 1704, 1920, 1080, 240.0f, 80, "{}", err);
     t.expect(unprepared(a) && ofp::fingerprint(a).geo == freshGeo, "a reused world kept its prepared waves");
     // Every public flow reader prepares the modes when it is the first reader
     // after the waves came on directly — the tapered overload
@@ -4066,7 +4067,7 @@ void testLazyWaves() {
     // and gave zero flow). Its trains == an eagerly prepared world's, bit for
     // bit; with the waves still off it prepares nothing and gives zero.
     {
-        OceanWorld eager, lazy;
+        OceanWorld eager = legacyFixtureWorld<OceanWorld>(); OceanWorld lazy = legacyFixtureWorld<OceanWorld>();
         ofp::initWorld(eager, 1705, 1920, 1080, 240.0f, 0, on, err);
         ofp::initWorld(lazy, 1705, 1920, 1080, 240.0f, 0, off, err);
         const Vec2 p{300.0f, 400.0f};
@@ -4188,7 +4189,7 @@ void testWrap() {
     // fingerprint is printed so the harness compares it native vs wasm.
     for (const char* c : {R"({"currentStrength":1000,"currentEddies":100,"currentCore":50,"currentDrift":0,"foodDrift":true,"targetFood":1})",
                           R"({"currentStrength":1000,"currentEddies":100,"currentCore":50,"currentMode":0,"foodDrift":true,"targetFood":50,"predatorCount":3,"predatorEconomy":true})"}) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(w, 11, 100, 100, 240.0f, 0, c, err), "%s: %s", c, err.c_str())) continue;
         bool inside = true;
@@ -4212,8 +4213,8 @@ void testWrap() {
     // The config that hung (validation bypassed): it now steps, and the flow
     // keeps every position in the world.
     {
-        OceanWorld w;
-        SimConfig sc;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
+        SimConfig sc = legacyFixtureConfig();
         applyOceanDefaults(sc);
         sc.currentMode = 1;
         sc.currentStrength = 1e20f;
@@ -4239,7 +4240,7 @@ void testWrap() {
 #ifndef OCEAN_TESTS_NO_SHIM
 void testPreset() {
     Test t("preset");
-    SimConfig sc;
+    SimConfig sc = legacyFixtureConfig();
     applyOceanDefaults(sc);
     OceanConfig oc;
     std::string err;
@@ -4366,7 +4367,7 @@ void testEyeE1() {
     for (int e1 = 0; e1 < 2; ++e1) {
         // No fish (nothing is eaten) and no foodLife: food is only ever appended,
         // so the first n items before a step are the first n after it.
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         const char* cfg = e1 ? R"({"waveSpeed":8,"deepCurrent":true,"currentStrength":40,"foodDrift":true,"eye":1,"predatorCount":2,"minPopulation":0})"
                              : R"({"currentStrength":40,"foodDrift":true,"eye":1,"predatorCount":2,"minPopulation":0})";
@@ -4395,7 +4396,7 @@ void testEyeE1() {
         oc.eye = 1;
         oc.mouthGate = true;
         oc.kMouth = 1.0f;
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         initQuiet(w, 1303, 240.0f, oc, /*capture*/ true);
         w.cfg.bodyModel = true;
         const int v = addFish(w, {600.0f, 500.0f}, 120.0f, {}, 0.5f);
@@ -4421,7 +4422,7 @@ void testEyeE1() {
         // What the case is for is asserted before anything is compared.
         ofp::Fingerprint fp[2];
         for (int k = 0; k < 2; ++k) {
-            SimConfig sc;
+            SimConfig sc = legacyFixtureConfig();
             applyOceanDefaults(sc);
             OceanConfig oc;
             std::string err;
@@ -4440,7 +4441,7 @@ void testEyeE1() {
                          oc.cHold > 0.0f && oc.cPress > 0.0f && sc.currentStrength == 5.0f && sc.foodDrift && oc.eye == k,
                      "eye %d: not the intended world (economy %d, %d predators, metabolism %g, scaled costs %d)", k,
                      (int)sc.predatorEconomy, sc.predatorCount, (double)sc.metabolicRate, (int)oc.depthCostScaled);
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             rng.seed(1304);
             w.cfg = sc;
             w.ocfg = oc;
@@ -4478,7 +4479,7 @@ void testEyeE1() {
     }
 #endif
     {   // (4) everything at once
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         const char* cfg = kOceanHasEye
             ? R"({"waveSpeed":6,"deepCurrent":true,"currentStrength":20,"foodDrift":true,"eye":1,"eyeOnly":1,"steerFrame":1,"foodLife":6,"eyeCode":3,"predatorCount":3,"predatorEconomy":true})"
@@ -4521,7 +4522,7 @@ void testEyeExpProbe() {
     Test t("eye_exp_probe");
 #ifdef EVO_OCEAN_EYE
     for (int frame = 0; frame < 2; ++frame) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(w, 1801, 1920, 1080, 240.0f, 0,
                                      frame ? R"({"eye":1,"eyeOnly":1,"steerFrame":1})" : R"({"eye":1,"eyeOnly":1})", err),
@@ -4592,7 +4593,7 @@ void testEyeExpWiring() {
     long compared = 0;
     int auditClass[2] = {-1, -1};   // eyeCode 0, 1
     for (int code = 0; code <= 7; ++code) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         const std::string cfg =
             R"({"eye":1,"eyeOnly":1,"steerFrame":1,"perceptionRadius":100,"eyeCode":)" + std::to_string(code) + "}";
@@ -4645,11 +4646,11 @@ void testProbe() {
     const C cs[] = {
         {R"({"perceptionRadius":0})", false, 1.0f},
         {R"({"perceptionRadius":0.25,"interactRadius":0,"pickupRadius":0})", false, 1.0f},
-        {nullptr, false, 100.0f},                                   // applyOceanDefaults
+        {"{}", false, 100.0f},                                   // applyOceanDefaults
         {R"({"perceptionRadius":0})", true, 1.0f},                  // --e1: the preset first
     };
     for (const C& c : cs) {
-        OceanWorld pw;
+        OceanWorld pw = legacyFixtureWorld<OceanWorld>();
         const std::string perr = probeInitWorld(pw, 1401, 1920, 1080, 240.0, 120, c.e1, c.cfg);
         const char* name = c.cfg ? c.cfg : "{}";
         if (!t.expect(perr.empty(), "the probe refused %s%s: %s", name, c.e1 ? " --e1" : "", perr.c_str())) continue;
@@ -4661,7 +4662,7 @@ void testProbe() {
             shimCfg.back() = ',';
             shimCfg += std::string(c.cfg).substr(1);
         }
-        const int initOk = oc_init(1401, 1920, 1080, 240.0, 120, shimCfg.empty() ? nullptr : shimCfg.c_str());
+        const int initOk = oc_init(1401, 1920, 1080, 240.0, 120, shimCfg.empty() ? "{}" : shimCfg.c_str());
         if (!t.expect(initOk == 1, "oc_init refused %s: %s", shimCfg.c_str(), oc_last_error())) continue;
         t.expect(pw.cfg.perceptionRadius == c.radius && g_world->cfg.perceptionRadius == c.radius,
                  "%s: perceptionRadius stored %.9g by the probe, %.9g by the shim (expected %.9g)", name,
@@ -4750,7 +4751,7 @@ int acceptsMain(int argc, char** argv) {
 // negative-step --set is an argument error.
 void testWeightMutationPolicy() {
     Test t("weight_policy");
-    SimConfig sc;
+    SimConfig sc = legacyFixtureConfig();
     OceanConfig oc;
     std::string error;
     t.expect(readOceanJson(R"({"weightMutationMode":"saturating"})",
@@ -4766,14 +4767,14 @@ void testWeightMutationPolicy() {
              R"({"weightMutationMode":null})",
              R"({"weightMutationMode":"saturating","weightMutationMode":"legacy"})"
          }) {
-        SimConfig badSc;
+        SimConfig badSc = legacyFixtureConfig();
         OceanConfig badOc;
         t.expect(!readOceanJson(bad, badSc, badOc, error),
                  "accepted invalid policy: %s", bad);
     }
 
     ofp::Hasher legacyHash, saturationHash;
-    SimConfig legacy, saturation;
+    SimConfig legacy = legacyFixtureConfig(), saturation = legacyFixtureConfig();
     saturation.weightMutationMode = WeightMutationMode::Saturating;
     ofp::hashConfig(legacyHash, legacy, oc);
     ofp::hashConfig(saturationHash, saturation, oc);
@@ -4812,7 +4813,7 @@ void testWeightMutationPolicy() {
         Genome children[2];
         std::string states[2];
         for (int mode = 0; mode < 2; ++mode) {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             initQuiet(w, seed, 240, OceanConfig{});
             w.cfg.weightMutationMode = mode ? WeightMutationMode::Saturating : WeightMutationMode::Legacy;
             w.cfg.genomeMinLength = w.cfg.genomeMaxLength = 16;
@@ -4915,7 +4916,7 @@ void testFlowLanes() {
     std::string firstBad;
     auto same = [](float a, float b) { std::uint32_t x, y; std::memcpy(&x, &a, 4); std::memcpy(&y, &b, 4); return x == y; };
     for (const WV& v : wv) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(w, 1601, v.W, v.H, v.D, 0, v.cfg, err), "%s: %s", v.name, err.c_str())) continue;
         auto& waves = ofp::field<ofp::peek::OwWaves>(w);

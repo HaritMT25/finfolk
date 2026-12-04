@@ -1,3 +1,4 @@
+#include "legacy_policy_fixture.hpp"
 #pragma once
 // ocean_walls_tests.hpp — unit checks for the glass walls (OceanConfig::walls,
 // sideWallBand, sideWallTurnRate; the walls_bigtank design), included by
@@ -64,7 +65,7 @@ void testWallsConfig() {
         const std::string cfgs[3] = {base + "}", base + R"(,"walls":false})", base + R"(,"walls":false,"sideWallBand":80,"sideWallTurnRate":6})"};
         std::vector<ofp::Fingerprint> fp[3];
         for (int k = 0; k < 3; ++k) {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             std::string err;
             if (!t.expect(ofp::initWorld(w, 2101, 1920, 1080, 240.0f, 200, cfgs[k].c_str(), err), "%s: %s", cfgs[k].c_str(), err.c_str()))
                 continue;
@@ -77,7 +78,7 @@ void testWallsConfig() {
     }
     // Walls on at init draws exactly what walls off draws (founders, predators, patches, food).
     {
-        OceanWorld a, b;
+        OceanWorld a = legacyFixtureWorld<OceanWorld>(); OceanWorld b = legacyFixtureWorld<OceanWorld>();
         std::string err;
         const bool ok = ofp::initWorld(a, 2102, 1920, 1080, 240.0f, 300, R"({"foodPatches":6,"foodDepthMode":1,"predatorCount":4})", err) &&
                         ofp::initWorld(b, 2102, 1920, 1080, 240.0f, 300, R"({"foodPatches":6,"foodDepthMode":1,"predatorCount":4,"walls":true})", err);
@@ -88,16 +89,16 @@ void testWallsConfig() {
     // Walls + toroidal: refused at every entry point; a refused oc_init keeps the world and the rng.
     {
         const char* bad = R"({"walls":true,"toroidal":true})";
-        SimConfig sc;
+        SimConfig sc = legacyFixtureConfig();
         OceanConfig oc;
         std::string err;
         t.expect(!ofp::buildConfigs(bad, 240.0f, sc, oc, err) && err.find("toroidal=false") != std::string::npos,
                  "buildConfigs: %s", err.c_str());
-        OceanWorld pw;
+        OceanWorld pw = legacyFixtureWorld<OceanWorld>();
         const std::string pe = probeInitWorld(pw, 1, 1920, 1080, 240.0, 10, false, bad);
         t.expect(pe.find("toroidal=false") != std::string::npos, "probe: '%s'", pe.c_str());
         {
-            const int rc = oc_init(2103, 1920, 1080, 240.0, 50, nullptr);
+            const int rc = oc_init(2103, 1920, 1080, 240.0, 50, "{}");
             t.expect(rc == 1, "oc_init: %s", oc_last_error());
         }
         oc_step(20);
@@ -126,7 +127,7 @@ void testWallsConfig() {
     }
     // Restart only: oc_set_param refuses every walls key (on or off, the same value too), world and rng kept.
     for (int on = 0; on < 2; ++on) {
-        const int rc = oc_init(2107, 1920, 1080, 240.0, 50, on ? R"({"walls":true})" : nullptr);
+        const int rc = oc_init(2107, 1920, 1080, 240.0, 50, on ? R"({"walls":true})" : "{}");
         t.expect(rc == 1 && oc_walls_enabled() == on, "oc_init walls %d: rc %d, oc_walls_enabled %d", on, rc, oc_walls_enabled());
         oc_step(10);
         const ofp::Fingerprint kept = ofp::fingerprint(*g_world);
@@ -180,7 +181,7 @@ void testWallsConfig() {
                rc == 1 ? "ignored (the arguments' 1920 x 1080)" : "refused (the world kept)");
     }
     {
-        const int rc = oc_init(2108, 1920, 1080, 240.0, 10, nullptr);
+        const int rc = oc_init(2108, 1920, 1080, 240.0, 10, "{}");
         t.expect(rc == 1 && oc_walls_enabled() == 0, "oc_init: %s", oc_last_error());
     }
 }
@@ -218,7 +219,7 @@ void testWallFlow() {
     };
     auto same = [](float a, float b) { std::uint32_t x, y; std::memcpy(&x, &a, 4); std::memcpy(&y, &b, 4); return x == y; };
     for (const WC& v : wc) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(w, 2201, v.W, v.H, v.D, 0, v.cfg, err), "%s: %s", v.name, err.c_str())) continue;
         for (int s = 0; s < 37; ++s) w.update(0.016f);   // clocks running, eddy centres placed
@@ -345,7 +346,7 @@ void testWallFlow() {
         {
             std::string cfgOpen = v.cfg;
             cfgOpen.replace(cfgOpen.find(R"("walls":true,)"), 13, "");
-            OceanWorld o;
+            OceanWorld o = legacyFixtureWorld<OceanWorld>();
             if (t.expect(ofp::initWorld(o, 2201, v.W, v.H, v.D, 0, cfgOpen.c_str(), err), "%s open: %s", v.name, err.c_str())) {
                 for (int s = 0; s < 37; ++s) o.update(0.016f);
                 int sameN = 0, n = 0;
@@ -415,7 +416,7 @@ void testWallContainment() {
             OceanConfig oc;
             oc.walls = true;
             oc.sideWallBand = band;
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             initQuiet(w, 2301, 240.0f, oc);
             w.cfg.triangularMotion = tri != 0;
             w.cfg.minSpeed = w.cfg.maxSpeed = 150.0f;
@@ -450,7 +451,7 @@ void testWallContainment() {
             OceanConfig oc;
             oc.walls = true;
             oc.sideWallBand = band;
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             initQuiet(w, 2302, 240.0f, oc);
             w.cfg.triangularMotion = tri != 0;
             w.cfg.minSpeed = w.cfg.maxSpeed = 150.0f;
@@ -482,7 +483,7 @@ void testWallContainment() {
          R"({"walls":true,"waveSpeed":6,"deepCurrent":true,"currentStrength":5,"foodDrift":true,"predatorCount":4,"targetFood":4000})"},
     };
     for (const X& x : xs) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(w, 2303, x.W, x.H, x.D, x.pop, x.cfg, err), "%s: %s", x.name, err.c_str())) continue;
         const float WW = (float)x.W, HH = (float)x.H, D = w.D;
@@ -515,7 +516,7 @@ void testWallPlacement() {
                       (double)R, "");
         std::string walled = cfg;
         walled.insert(walled.size() - 1, R"(,"walls":true)");
-        OceanWorld a, b;
+        OceanWorld a = legacyFixtureWorld<OceanWorld>(); OceanWorld b = legacyFixtureWorld<OceanWorld>();
         std::string err;
         const bool ok = ofp::initWorld(a, 2401, 1920, 1080, 240.0f, 0, cfg, err) && ofp::initWorld(b, 2401, 1920, 1080, 240.0f, 0, walled.c_str(), err);
         if (!t.expect(ok, "R %g: %s", (double)R, err.c_str())) continue;
@@ -539,7 +540,7 @@ void testWallPlacement() {
         for (int on = 0; on < 2; ++on) {
             OceanConfig oc;
             oc.walls = on != 0;
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             initQuiet(w, 2402 + s, 240.0f, oc);
             w.cfg.predatorEconomy = true;
             w.cfg.predatorPerception = 0.0f;   // wander (two draws), never chase
@@ -574,7 +575,7 @@ void testWallPlacement() {
 // Transport: uniform tracers, wall accumulation and substep convergence.
 void testWallTransport() {
     Test t("wall_transport");
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     std::string err;
     if (!t.expect(ofp::initWorld(w, 2501, 1920, 1080, 240.0f, 0,
                                  R"({"walls":true,"minPopulation":0,"targetFood":0,"foodSpawnBase":0,"foodSpawnAmp":0,"waveSpeed":20,"waveBand":24,"currentStrength":60,"currentEddies":8,"currentCore":120,"foodDrift":true})",
@@ -654,7 +655,7 @@ void testWallAdvect4() {
     const float W = 1920.0f, H = 1080.0f, D = 240.0f;
     long lanes = 0, differ = 0;
     for (int c = 0; c < 4; ++c) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(w, 2601 + c, 1920, 1080, 240.0f, 0, cfgs[c], err), "cfg %d: %s", c, err.c_str())) continue;
         for (int s = 0; s < 150; ++s) w.update(0.016f);
@@ -697,7 +698,7 @@ void testWallTransportFood() {
     {
         // The reported five-item regression through update itself (no fish,
         // waves or spawning): the fifth item must move just like the first four.
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (t.expect(ofp::initWorld(w, 2752, 1920, 1080, 240.0f, 0, cfgs[0], err), "%s", err.c_str())) {
             OceanFood f;
@@ -720,7 +721,7 @@ void testWallTransportFood() {
     }
     long depthBatch = 0, depthTail = 0;
     for (int c = 0; c < 2; ++c) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(w, 2750 + c, 1920, 1080, 240.0f, 0, cfgs[c], err),
                       "cfg %d: %s", c, err.c_str())) continue;
@@ -782,7 +783,7 @@ void testWallTransportFood() {
 void testWallWavesOff() {
     Test t("wall_waves_off");
     using Fl = OceanWorld::Flow;
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     std::string err;
     if (!t.expect(ofp::initWorld(w, 2801, 1920, 1080, 240.0f, 40, R"({"walls":true,"currentStrength":60,"foodDrift":true})", err),
                   "%s", err.c_str()))
@@ -837,7 +838,7 @@ void testWallEddy() {
     const C cs[] = {{60, 1, false}, {1000, 1, false}, {1000, 5, true}, {60, 5, false}, {1000, 30, false}, {60, 30, true}, {6, 120, false}};
     const float dt = 0.016f;
     for (const C& c : cs) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         char cfg[320];
         std::snprintf(cfg, sizeof cfg,
@@ -937,7 +938,7 @@ void testWallEddy() {
     // of the whole step with n = 4, 8, 16 (all under its need: the truncation,
     // not rounding, dominates): the drift falls ~n^-3.
     {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         std::string err;
         Vec2 ctr{};
         bool found = false;
@@ -973,7 +974,7 @@ void testWallSensing() {
     Test t("wall_sense");
     OceanConfig oc;
     oc.walls = true;
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     initQuiet(w, 2601, 240.0f, oc);
     w.cfg.predatorCaptureRadius = 30.0f;
     w.cfg.predatorPerception = 500.0f;
@@ -1009,7 +1010,7 @@ void testWallDraws() {
     oc.walls = true;
     oc.waveSpeed = 8.0f;
     oc.deepCurrent = true;
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     initQuiet(w, 2701, 240.0f, oc, false, false, /*current*/ 50.0f);
     w.cfg.foodDrift = true;
     w.cfg.predatorCount = 4;

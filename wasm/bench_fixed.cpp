@@ -41,6 +41,7 @@ int main(int argc, char** argv) {
 
     rng.seed(42);
     World w;
+    applyLegacyGenomePolicy(w.cfg); // historical fixed-workload benchmark
     w.cfg.minPopulation = n;
     w.cfg.maxPopulation = n;
     w.cfg.captureActivations = true;

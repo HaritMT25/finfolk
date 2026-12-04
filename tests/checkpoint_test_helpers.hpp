@@ -1,3 +1,4 @@
+#include "legacy_policy_fixture.hpp"
 #pragma once
 
 namespace g2pr1 {
@@ -56,7 +57,7 @@ inline void rejectBeforeInit(const std::string& good, Edit edit) {
     emit(writer, j);
 
     rng.seed(909u);
-    World sentinel;
+    World sentinel = legacyFixtureWorld<World>();
     sentinel.init(640, 480, 3);
     const std::string before = checkpoint::serialize(sentinel, "sentinel");
     const std::string rngBefore = rng.state();

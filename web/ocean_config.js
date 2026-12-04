@@ -69,7 +69,9 @@
    * (a bare address: no seed / size / cfg in it, no setup loaded). A link or a
    * setup without these keys keeps the engine's default, so an old one
    * replays the world it was made with. */
-  var FRESH = { walls: true };
+  /** @type {{walls: boolean, genomeVersion: 2, brainEvalVersion: 2, weightMutationMode: "saturating", hiddenNeurons: 12, biasGenes: true}} */
+  var FRESH = { walls: true, genomeVersion: 2, brainEvalVersion: 2,
+                weightMutationMode: "saturating", hiddenNeurons: 12, biasGenes: true };
 
   /* The "Big tank" preset (walls_bigtank design): 3840 x 2160 x 240 — four
    * times the standard volume — with 2000 founders, glass walls, four times
@@ -626,6 +628,9 @@
       r.labels = pick.labels.length ? pick.labels : ["the default rules"];
     } else if (id !== "standard") return null;
     else r.labels = ["the default rules"];
+    /* Apply creation policy after every recipe, including replacements. The
+     * raw BIG_TANK and KEYS remain the parity harness's ecological mirrors. */
+    Object.keys(FRESH).forEach(function (k) { if (k !== "walls") r.cfg[k] = FRESH[k]; });
     var meta = SCENARIOS.filter(function (s) { return s.id === id; })[0];
     r.title = meta.title;
     r.summary = tankText(r.width, r.height, r.depth) + " · " + r.population + " fish · " + walls(r.cfg) + " · " + r.labels.join(" · ");

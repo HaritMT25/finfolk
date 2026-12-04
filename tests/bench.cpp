@@ -1,3 +1,4 @@
+#include "legacy_policy_fixture.hpp"
 // Core-only throughput + phase-profile benchmark (no SFML). For each population it
 // runs several seeds and reports the mean and spread of the phase split, so the
 // proportions aren't a single-seed artifact. Phase profiler must be on.
@@ -11,7 +12,7 @@ struct Split { double build, par, serial, gather, ff, apply, stepUs, sps; };
 
 static Split run1(int pop, int steps, int W, int H, unsigned seed) {
     rng.seed(seed);
-    World w; w.cfg.profile = true; w.init(W, H, pop);
+    World w = legacyFixtureWorld<World>(); w.cfg.profile = true; w.init(W, H, pop);
     for (int i = 0; i < 200; ++i) w.update(0.016f);     // warm up
     w.prof = World::PhaseProfile{};                       // reset after warmup
     auto t0 = std::chrono::steady_clock::now();

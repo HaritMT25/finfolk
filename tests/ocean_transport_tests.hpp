@@ -1,3 +1,4 @@
+#include "legacy_policy_fixture.hpp"
 #pragma once
 // PR 1: the extracted state must stand alone, retain lazy-reader semantics,
 // and transport separate buffers exactly like the original scalar branches.
@@ -48,7 +49,7 @@ void testTransportReaders() {
     // other reader may accidentally prepare it. Repeat after an update while
     // still never prepared, then after an on/off/on pause and direct edits.
     for (bool walls : {false, true}) for (int mode : {0, 1}) for (int reader = 0; reader < 7; ++reader) {
-        OceanWorld eager, lazy;
+        OceanWorld eager = legacyFixtureWorld<OceanWorld>(); OceanWorld lazy = legacyFixtureWorld<OceanWorld>();
         init(t, eager, walls, mode, 6.0f);
         init(t, lazy, walls, mode);
         auto read = [&](const OceanWorld& w) -> tr::Flow {
@@ -104,7 +105,7 @@ void testTransportState() {
     Test t("flow_state");
     using namespace transport_test;
     for (bool walls : {false, true}) {
-        OceanWorld owner;
+        OceanWorld owner = legacyFixtureWorld<OceanWorld>();
         init(t, owner, walls, 0, 6.0f);
         const auto params = owner.transportParams();
         tr::ensureFlow(state(owner), params, owner.frame);
@@ -163,7 +164,7 @@ void testTransportState() {
     }
     // Preserve actual derived gyre values, even when different from config.
     // A reconstruction from params or vortices is NOT a copy of CurrentField.
-    OceanWorld owner;
+    OceanWorld owner = legacyFixtureWorld<OceanWorld>();
     init(t, owner, true, 1, 6.0f);
     auto& s = state(owner);
     ofp::field<pk::CfGyreA>(s.current) *= 1.25f;
@@ -189,7 +190,7 @@ void testTransportKernel() {
     using namespace transport_test;
     long depthChanges = 0;
     for (int branch = 0; branch < 5; ++branch) for (int mode : {0, 1}) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         init(t, w, branch == 0 || branch == 4, mode, branch < 2 ? 6.0f : 0.0f);
         auto params = w.transportParams();
         if (branch >= 2) params.deepCurrent = false;
@@ -245,7 +246,7 @@ void testTransportKernel() {
         t.expect(rng.state() == rngBefore, "kernel drew RNG");
     }
     // E1 with zero sampled velocity still executes wrap/clamp, even at dt=0.
-    OceanWorld w; init(t, w, false, 0);
+    OceanWorld w = legacyFixtureWorld<OceanWorld>(); init(t, w, false, 0);
     auto params = w.transportParams(); state(w).current = CurrentField{};
     tr::ensureFlow(state(w), params, 0);
     OceanFood f; f.pos = {-1.0f, 241.0f}; f.depth = 121.0f; f.alive = true;

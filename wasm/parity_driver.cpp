@@ -185,6 +185,7 @@ int main(int argc, char** argv) {
     // then cfg BEFORE init, then N x update(0.016f).
     rng.seed(seed);
     World world;
+    applyLegacyGenomePolicy(world.cfg);
     if (rich) {
         world.cfg.currentStrength = 80.0f;
         world.cfg.currentMode     = 0;

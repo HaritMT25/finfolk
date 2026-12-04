@@ -29,8 +29,8 @@ inline std::string probeInitWorld(OceanWorld& w, unsigned seed, int W, int H, do
     applyOceanDefaults(sc);
     OceanConfig oc;
     std::string err;
-    if (e1 && !readOceanJson(kE1PresetJson, sc, oc, err)) return err;
-    if (!readOceanJson(cfgJson, sc, oc, err)) return err;
+    if (e1 && !readOceanJson(kE1PresetJson, sc, oc, err, false)) return err;
+    if (!readOceanJson(cfgJson, sc, oc, err, true, true)) return err;
     clampOceanSimConfig(sc);
     oc.depth = (float)depth;
     if (!oceanConfigValid(oc)) return "bad ocean config: " + oceanConfigError(oc);

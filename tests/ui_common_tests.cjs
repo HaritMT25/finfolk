@@ -142,6 +142,16 @@ function load(files, ctx) {
   return ctx;
 }
 const UI = load(["ui_common.js"], { console }).EvoUI;   /* (no window: it registers on globalThis, as in node) */
+{
+  const old = { genomeVersion: 1, biasGenes: false, targetFood: 17 };
+  const fresh = UI.freshGenomeConfig(old);
+  ok(old.genomeVersion === 1 && !old.biasGenes && fresh !== old && fresh.targetFood === 17 &&
+     fresh.genomeVersion === 2 && fresh.brainEvalVersion === 2 && fresh.biasGenes &&
+     fresh.hiddenNeurons === 12 && fresh.weightMutationMode === "saturating",
+     "fresh policy replaces legacy policy without mutating the source recipe");
+  ok(UI.genomeLabel(old) === "Genome v1 — legacy" && UI.genomeLabel({}) === "Genome v1 — legacy" &&
+     UI.genomeLabel(fresh) === "Genome v2", "labels follow the running policy, including silent legacy headers");
+}
 
 section("the module");
 ok(UI && ["keyboardFocused", "pressedByKeyboard", "pointerBlur", "typingIn", "ownsKey", "tabIndexFor", "tabs", "returnPoint"].every((k) => typeof UI[k] === "function"),

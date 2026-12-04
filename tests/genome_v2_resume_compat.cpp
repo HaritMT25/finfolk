@@ -1,3 +1,4 @@
+#include "legacy_policy_fixture.hpp"
 // Compile this unchanged against main, the review HEAD, and the fixed headers.
 // Its accepted serialized output must be identical to main's.
 #include <cstring>
@@ -5,14 +6,14 @@
 #include "core/checkpoint_io.hpp"
 int main() {
     rng.seed(42);
-    World source;
+    World source = legacyFixtureWorld<World>();
     source.cfg.weightMutationMode = WeightMutationMode::Saturating;
     source.cfg.genomeMinLength = source.cfg.genomeMaxLength = 1;
     source.cfg.genomeInitMin = source.cfg.genomeInitMax = 1;
     source.cfg.minPopulation = 0;
     source.init(640, 480, 3);
     const auto input = checkpoint::serialize(source, "test");
-    World reused;
+    World reused = legacyFixtureWorld<World>();
     reused.cfg.predatorBrain = reused.cfg.predatorPrimer = true;
     reused.cfg.genomeVersion = reused.cfg.brainEvalVersion = 2;
     reused.cfg.biasGenes = true;

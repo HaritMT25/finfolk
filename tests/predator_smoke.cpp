@@ -1,3 +1,4 @@
+#include "legacy_policy_fixture.hpp"
 // Predator integration smoke test (NO SFML) — exercises the same core+stats path
 // the headless runner uses, with predators ON, and asserts the run-level
 // invariants the unit tests can only check in miniature. Two harnesses:
@@ -60,7 +61,7 @@ void runWorld(const char* tag, bool econ, int steps, int logEvery,
               int predFloor = 0, int predCap = 0, bool inherit = false) {
     const bool limits = predFloor > 0 || predCap > 0 || inherit;
     rng.seed(42u);
-    World w;
+    World w = legacyFixtureWorld<World>();
     w.cfg.minPopulation = 50;        // prey reseed floor (default)
     w.cfg.moveCost      = 0.00007f;
     w.cfg.minSpeed      = 0.0f;
@@ -183,7 +184,7 @@ void runWorld(const char* tag, bool econ, int steps, int logEvery,
 // or evolution: those are the pilot's questions, not a smoke test's.
 void runBrain(int steps, int logEvery) {
     rng.seed(42u);
-    World w;
+    World w = legacyFixtureWorld<World>();
     w.cfg.minPopulation = 50;
     w.cfg.moveCost = 0.00007f;
     w.cfg.predatorCount = 6;
