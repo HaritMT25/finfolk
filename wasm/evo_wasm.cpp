@@ -223,7 +223,13 @@ bool resourceConfig(const jsonm::Value& root, bool loading = false) {
     }
     return true;
 }
-bool resourceGeometry(int width, int height, float perception) {
+bool resourceGeometry(int width, int height, float perception, bool requirePositive = true) {
+    // These dimensions are refused by init and deserialize too. Name the
+    // dimensions here instead of reporting their derived grid-cell count.
+    if (requirePositive && (width <= 0 || height <= 0)) {
+        g_error = "width and height must be positive";
+        return false;
+    }
     if (!resourceValue("width", width, 4096) || !resourceValue("height", height, 4096)) return false;
     // Match SpatialGrid's float arithmetic, but check before its int casts or
     // products. Init clamps perception to 1; loads retain their saved value.
@@ -250,30 +256,30 @@ bool checkpointNumbers(const jsonm::Value& root) {
     const auto* version = root.find("formatVersion");
     const bool legacy = version && version->type == jsonm::Value::Type::Number &&
                         (version->num == 1 || version->num == 2);
-    auto scalar = [&](const jsonm::Value* obj, const char* key, double low, double high) {
+    auto scalar = [&](const jsonm::Value* obj, const char* group, const char* key, double low, double high) {
         const auto* v = obj ? obj->find(key) : nullptr;
-        return !v || legacyNumber(*v, key, low, high);
+        return !v || legacyNumber(*v, std::string(group) + "." + key, low, high);
     };
     if (legacy) {
         const auto* world = root.find("world");
         for (const char* key : {"frame", "nextId"})
-            if (!scalar(world, key, 0, 0x1p64)) return false;
-        if (version->num == 2 && !scalar(world, "nextPredatorId", 0, 0x1p64)) return false;
+            if (!scalar(world, "world", key, 0, 0x1p64)) return false;
+        if (version->num == 2 && !scalar(world, "world", "nextPredatorId", 0, 0x1p64)) return false;
         const auto* counters = root.find("counters");
         for (const char* key : {"totalBirths", "totalGraceBirths", "totalSoftBirths", "totalDeaths",
              "totalDeathsPredation", "totalDeathsStarvation", "totalDeathsAge", "totalPredatorBirths",
              "totalPredatorDeathsStarvation", "totalPredatorDeathsAge", "totalPredatorReseeds",
              "totalDeathsLogged", "clusterStride", "totalBirthsLogged", "reproStride"})
-            if (!scalar(counters, key, -0x1p63, 0x1p63)) return false;
+            if (!scalar(counters, "counters", key, -0x1p63, 0x1p63)) return false;
         for (const char* group : {"creatures", "predators", "food", "signals"}) {
             const auto* obj = root.find(group);
-            if (std::strcmp(group, "signals") != 0 && !scalar(obj, "count", -0x1p63, 0x1p63)) return false;
+            if (std::strcmp(group, "signals") != 0 && !scalar(obj, group, "count", -0x1p63, 0x1p63)) return false;
             const bool creature = std::strcmp(group, "creatures") == 0;
             const bool brain = std::strcmp(group, "predators") == 0 && version->num == 2;
             if (creature || brain) {
                 for (const char* key : creature ? std::initializer_list<const char*>{"neuronsPerCreature", "bodyLen"}
                                                : std::initializer_list<const char*>{"sensorSet", "neuronsPerPredator"})
-                    if (!scalar(obj, key, -0x1p31, 0x1p31)) return false;
+                    if (!scalar(obj, group, key, -0x1p31, 0x1p31)) return false;
             }
             // Only the effective arrays consumed by readInts; float columns
             // and ignored object members retain their old treatment.
@@ -1084,11 +1090,24 @@ EVO_EXPORT int evo_load_checkpoint(const char* json) {
                 const auto* v = geometry->find(key);
                 if (v && (!rawInteger(key, *v) ||
                           (v->type == jsonm::Value::Type::Number && !resourceValue(key, (int)v->num, 4096)))) return 0;
+                // Absent/non-numeric dimensions belong to the reader's format
+                // checks. Leave fractional dimensions there too: format 3
+                // reports them as invalid rather than silently truncating.
+                if (v && v->type == jsonm::Value::Type::Number &&
+                    v->num == std::trunc(v->num) && v->num <= 0) {
+                    g_error = std::string("world.") + key + " must be positive";
+                    return 0;
+                }
             }
         }
         SimConfig cfg;
-        if (!checkpoint::readConfig(root, cfg, g_error)) return 0;
-        if (geometry && !resourceGeometry(geometry->intOr("width", 0), geometry->intOr("height", 0), cfg.perceptionRadius)) return 0;
+        if (!checkpoint::readConfig(root, cfg, err)) {
+            const auto* version = root.find("formatVersion");
+            const bool v3 = version && version->type == jsonm::Value::Type::Number && version->num == 3;
+            g_error = std::string("checkpoint load error: ") + (v3 ? "format 3: config: " : "config: ") + err;
+            return 0;
+        }
+        if (geometry && !resourceGeometry(geometry->intOr("width", 0), geometry->intOr("height", 0), cfg.perceptionRadius, false)) return 0;
         if (!checkpointNumbers(root)) return 0;
     }
     World* w = new World();
