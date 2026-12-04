@@ -175,6 +175,7 @@
 
 #include "ocean/ocean_config.hpp"
 #include "ocean/ocean_world.hpp"
+#include "ocean/water_sampler.hpp"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -186,6 +187,7 @@
 namespace {
 
 OceanWorld* g_world = nullptr;
+oceanwater::Sampler g_water;
 std::string g_error;
 
 std::vector<float>   g_segments;   // N*12: 6 spine points x, y  (= evo_creature_segments)
@@ -370,6 +372,7 @@ EVO_EXPORT int oc_init(unsigned seed, int width, int height, double depth, int p
     // that passed them all.
     rng.seed(seed);
     delete g_world;
+    g_water.clear();
     ++g_worldEpoch;   // (the body exports' cache key: a new world may reuse the address)
     g_world = new OceanWorld();
     g_world->cfg = cfg;
@@ -634,6 +637,23 @@ EVO_EXPORT const float* oc_predator_data()     { return g_predators.data(); }
 EVO_EXPORT const float* oc_predator_depth()    { return g_predDepth.data(); }
 EVO_EXPORT const double* oc_stats()            { return g_stats; }
 EVO_EXPORT int oc_stats_len()                  { return kStatsLen; }
+// ABI 1: endpoint-inclusive [layer][row][col][vx,vy,vd], depth positive down.
+// Counts/pointers describe only the last successful sync; refusal clears them.
+EVO_EXPORT int oc_water_sync(int cols, int rows) {
+    if (!g_world) { g_water.clear(); g_error = "water: no world"; return 0; }
+    if (!g_water.sync(*g_world, cols, rows)) { g_error = "water: invalid grid or nonfinite field"; return 0; }
+    return 1;
+}
+EVO_EXPORT int oc_water_abi() { return oceanwater::kAbi; }
+EVO_EXPORT int oc_water_flags() { return g_water.flags; }
+EVO_EXPORT int oc_water_cols() { return g_water.cols; }
+EVO_EXPORT int oc_water_rows() { return g_water.rows; }
+EVO_EXPORT int oc_water_layers() { return g_water.flags ? oceanwater::kLayers : 0; }
+EVO_EXPORT int oc_water_float_count() { return int(g_water.velocity.size()); }
+EVO_EXPORT double oc_water_frame() { return double(g_water.frame); }
+EVO_EXPORT const float* oc_water_depths() { return g_water.flags ? g_water.depths.data() : nullptr; }
+EVO_EXPORT const float* oc_water_velocity() { return g_water.flags ? g_water.velocity.data() : nullptr; }
+
 EVO_EXPORT int oc_width()                      { return g_world ? g_world->width : 0; }
 EVO_EXPORT int oc_height()                     { return g_world ? g_world->height : 0; }
 EVO_EXPORT double oc_depth_max()               { return g_world ? (double)g_world->D : 0.0; }
@@ -736,6 +756,7 @@ EVO_EXPORT int oc_set_param(const char* name, double value) {
     }
     g_world->cfg = cfg;
     g_world->ocfg = oc;
+    if (g_water.flags && !g_world->currentActive() && !(oc.waveSpeed > 0)) g_water.clear();
     return 1;
 }
 
