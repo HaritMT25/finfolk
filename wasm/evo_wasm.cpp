@@ -25,6 +25,7 @@
 #include <cmath>
 #include <string>
 #include <limits>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -252,6 +253,19 @@ bool legacyNumber(const jsonm::Value& v, const std::string& key, double low, dou
     g_error = key + " cannot be converted to its checkpoint integer type";
     return false;
 }
+// The integer fields checkpointNumbers checks, per group. Static arrays: the
+// lists were std::initializer_list temporaries picked by ?:, whose backing
+// arrays end with that full-expression, so the loops read dead stack (a native
+// SIGSEGV loading a format 1 file; ASan: stack-use-after-scope).
+constexpr const char* kCreatureCounts[] = {"neuronsPerCreature", "bodyLen"};
+constexpr const char* kBrainCounts[] = {"sensorSet", "neuronsPerPredator"};
+constexpr const char* kCreatureInts[] = {"alive", "generation", "id", "lineageId", "genomeLengths", "genes"};
+constexpr const char* kBrainInts[] = {"alive", "generation", "id", "lineageId", "genomeLengths", "genes",
+                                      "parentId", "captures", "sourceId", "virtualBuds"};
+constexpr const char* kPredatorInts[] = {"alive", "generation"};
+constexpr const char* kFoodInts[] = {"alive"};
+constexpr const char* kSignalInts[] = {"rle"};
+using KeyList = std::span<const char* const>;
 bool checkpointNumbers(const jsonm::Value& root) {
     const auto* version = root.find("formatVersion");
     const bool legacy = version && version->type == jsonm::Value::Type::Number &&
@@ -277,17 +291,16 @@ bool checkpointNumbers(const jsonm::Value& root) {
             const bool creature = std::strcmp(group, "creatures") == 0;
             const bool brain = std::strcmp(group, "predators") == 0 && version->num == 2;
             if (creature || brain) {
-                for (const char* key : creature ? std::initializer_list<const char*>{"neuronsPerCreature", "bodyLen"}
-                                               : std::initializer_list<const char*>{"sensorSet", "neuronsPerPredator"})
+                for (const char* key : creature ? KeyList(kCreatureCounts) : KeyList(kBrainCounts))
                     if (!scalar(obj, group, key, -0x1p31, 0x1p31)) return false;
             }
             // Only the effective arrays consumed by readInts; float columns
             // and ignored object members retain their old treatment.
-            const auto keys = creature ? std::initializer_list<const char*>{"alive", "generation", "id", "lineageId", "genomeLengths", "genes"}
-                            : brain ? std::initializer_list<const char*>{"alive", "generation", "id", "lineageId", "genomeLengths", "genes", "parentId", "captures", "sourceId", "virtualBuds"}
-                            : std::strcmp(group, "predators") == 0 ? std::initializer_list<const char*>{"alive", "generation"}
-                            : std::strcmp(group, "food") == 0 ? std::initializer_list<const char*>{"alive"}
-                            : std::initializer_list<const char*>{"rle"};
+            const KeyList keys = creature ? KeyList(kCreatureInts)
+                               : brain ? KeyList(kBrainInts)
+                               : std::strcmp(group, "predators") == 0 ? KeyList(kPredatorInts)
+                               : std::strcmp(group, "food") == 0 ? KeyList(kFoodInts)
+                               : KeyList(kSignalInts);
             for (const char* key : keys) {
                 const auto* array = obj ? obj->find(key) : nullptr;
                 if (!array || !array->isArray()) continue;

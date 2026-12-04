@@ -165,6 +165,24 @@ add_executable(checkpoint_v3_validation tests/checkpoint_v3_validation.cpp)
 target_link_libraries(checkpoint_v3_validation PRIVATE evo_core)
 add_test(NAME checkpoint_v3_validation COMMAND checkpoint_v3_validation)
 
+# classic_checkpoint_numbers — Classic's integer preflight over format 1 and 2
+# checkpoints (wasm/evo_wasm.cpp). Built with AddressSanitizer where the compiler
+# has it: the preflight once read its key lists after their lifetime
+# (stack-use-after-scope), which a plain build may survive by luck.
+add_executable(classic_checkpoint_numbers tests/classic_checkpoint_numbers.cpp)
+target_link_libraries(classic_checkpoint_numbers PRIVATE evo_core)
+include(CheckCXXSourceCompiles)
+set(CMAKE_REQUIRED_FLAGS -fsanitize=address)
+set(CMAKE_REQUIRED_LINK_OPTIONS -fsanitize=address)
+check_cxx_source_compiles("int main() { return 0; }" EVO_HAVE_ASAN)
+unset(CMAKE_REQUIRED_FLAGS)
+unset(CMAKE_REQUIRED_LINK_OPTIONS)
+if(EVO_HAVE_ASAN)
+    target_compile_options(classic_checkpoint_numbers PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+    target_link_options(classic_checkpoint_numbers PRIVATE -fsanitize=address)
+endif()
+add_test(NAME classic_checkpoint_numbers COMMAND classic_checkpoint_numbers)
+
 foreach(g2_target genome_v2_codec genome_v2_tests genome_v2_frontend genome_v2_resume_compat genome_v2_config_compat)
     add_executable(${g2_target} tests/${g2_target}.cpp)
     target_link_libraries(${g2_target} PRIVATE evo_core)
