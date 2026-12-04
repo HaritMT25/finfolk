@@ -25,10 +25,23 @@ EVO_EXPORT double water_test_capacity() {
     bytes += s.cache.vort.capacity()*sizeof(float) + s.cache.eddies.capacity()*sizeof(oceanflow::Eddy);
     bytes += s.cache.psiScale.capacity()*sizeof(float) + s.cache.yRot.capacity()*sizeof(oceanflow::TrigV);
     for (auto& p : s.cache.piece) bytes += p.cell.capacity()*sizeof(oceanflow::DepthCell);
+    bytes += g_water.knots.c.capacity()*sizeof(float) + g_water.knots.val.capacity()*sizeof(double) + g_water.knots.k.capacity()*sizeof(int);
     // CurrentField's value-copy also owns vortices (9 floats) and centres.
     const auto& centres = ofp::field<ofp::peek::CfCenters>(s.current);
     bytes += centres.capacity() * (9 * sizeof(float) + sizeof(Vec2));
     return double(bytes);
+}
+// Direct engine flow at any point, on a separate copy (the sampler's own reader):
+// the accuracy test compares the page's interpolation against it. begin copies the
+// world's flow state once per world and frame.
+static oceantransport::FlowState waterTestRef;
+EVO_EXPORT void water_test_flow_begin() { g_world->copyDisplayFlow(waterTestRef); }
+EVO_EXPORT const float* water_test_flow(float x, float y, float d) {
+    static float out[3];
+    const auto& ref = waterTestRef;
+    const auto v = oceantransport::flowAt(ref, g_world->transportParams(), g_world->frame, {x, y}, d);
+    out[0] = v.x; out[1] = v.y; out[2] = v.d;
+    return out;
 }
 EVO_EXPORT const char* water_test_nodes() {
     static std::string out;
@@ -49,7 +62,7 @@ int main() {
         for (int frame=0; frame<=3;frame+=3) {
             if(frame) oc_step(frame);
             const auto before = ofp::fingerprint(*g_world);
-            if(!oc_water_sync(i==5?65:33,i==5?37:19)) return 2;
+            if(!oc_water_sync(53,i==5?30:29)) return 2;
             if(ofp::fingerprint(*g_world).all!=before.all) return 3;
             // Every node must equal the existing world reader on a separate copy.
             oceantransport::FlowState ref; g_world->copyDisplayFlow(ref);

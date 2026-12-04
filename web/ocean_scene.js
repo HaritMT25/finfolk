@@ -2201,15 +2201,29 @@
      * sequence remain untouched until an active, validated water snapshot. */
     var waterStreaks = null, waterSnow = null, snowFlowPoints = null, snowFlow = false;
     var waterVelocity = [0, 0, 0];
+    /* What the streaks and the flow snow were last filled from: the reader's view object (a new one on every
+     * re-sample, live edit or heap rebind) and its frame and generation, the world epoch, reduced motion, and the
+     * snow's drawn count (0: hidden).
+     * A paused frame (dtSim 0) with all of them unchanged would refill exactly what is drawn: it is skipped (no
+     * samples, no uploads). */
+    var drawnFrom = null, drawnFrame = -1, drawnGen = -1, drawnEpoch = -1, drawnReduced = false, drawnSnow = -1;
     function fillCurrents(s, dtSim) {
       var water = s.water, api = window.EvoOceanWater;
       if (!water || !api) {
+        drawnFrom = null;
         if (waterStreaks) waterStreaks.reset();
         if (waterSnow) waterSnow.reset();
         snowFlow = false;
         if (snowFlowPoints) snowFlowPoints.visible = false;
         currents.commit(0); return;
       }
+      /* the flow snow draws at detail 3 without reduced motion (render's snowFlowPoints.visible), the first
+       * snowGeo.drawRange.count of SNOW (the clarity's share): integrate and upload only those, none when hidden */
+      var snowN = quality >= 3 && !reduced ? snowGeo.drawRange.count : 0;
+      if (dtSim === 0 && water === drawnFrom && water.frame === drawnFrame && water.generation === drawnGen &&
+          s.worldEpoch === drawnEpoch && reduced === drawnReduced && snowN === drawnSnow) return;
+      drawnFrom = water; drawnFrame = water.frame; drawnGen = water.generation; drawnEpoch = s.worldEpoch;
+      drawnReduced = reduced; drawnSnow = snowN;
       if (!waterStreaks) waterStreaks = api.createParticles(STREAKS, vrand);
       waterStreaks.update(water, s.worldEpoch, dtSim, WALLS, 0, reduced);
       var xyz = waterStreaks.xyz, k = 0, P = currents.p, Aa = currents.a;
@@ -2227,8 +2241,10 @@
         P[3 * k + 2] = Math.max(0, Math.min(H, y - vy * tail)) - halfH; Aa[k++] = 0;
       }
       currents.commit(k);
+      snowFlow = true;   /* the analytic snow stays hidden while the water is active, drawn or not */
+      if (!snowN) return;   /* hidden: no integration, no upload; its history resumes or reseeds (update's predicate) */
       if (!waterSnow) waterSnow = api.createParticles(SNOW, vrand, Math.min(15, W / 4, H / 4));
-      waterSnow.update(water, s.worldEpoch, dtSim, WALLS, 3.5, reduced);
+      waterSnow.update(water, s.worldEpoch, dtSim, WALLS, 3.5, reduced, snowN);
       if (!snowFlowPoints) {
         var flowGeo = new THREE.BufferGeometry();
         flowGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(SNOW * 3), 3).setUsage(THREE.DynamicDrawUsage));
@@ -2242,10 +2258,11 @@
         scene.add(snowFlowPoints);
         profiler.watch(snowFlowPoints, "snow");
       }
-      snowFlow = true;
-      var p = snowFlowPoints.geometry.attributes.position.array, sp = waterSnow.xyz;
-      for (var i = 0; i < sp.length; i += 3) { p[i] = sp[i] - halfW; p[i + 1] = -sp[i + 2]; p[i + 2] = sp[i + 1] - halfH; }
-      snowFlowPoints.geometry.attributes.position.needsUpdate = true;
+      var pa = snowFlowPoints.geometry.attributes.position, p = pa.array, sp = waterSnow.xyz;
+      for (var i = 0; i < 3 * snowN; i += 3) { p[i] = sp[i] - halfW; p[i + 1] = -sp[i + 2]; p[i + 2] = sp[i + 1] - halfH; }
+      pa.clearUpdateRanges();
+      pa.addUpdateRange(0, 3 * snowN);
+      pa.needsUpdate = true;
     }
 
     /* the selected fish's recent path */

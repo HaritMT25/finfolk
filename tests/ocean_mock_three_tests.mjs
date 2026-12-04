@@ -398,6 +398,54 @@ async function side(web, tag, opts) {
     const deepCount = lines.geometry.drawRange.count, deepP = lines.geometry.attributes.position.array;
     out.water.deepOnly = deepCount > 0 && deepCount < 1800 &&
       Array.from(deepP.slice(0, deepCount * 3)).every((v, i) => i % 3 !== 1 || v < -208);
+    /* The water's per-frame work (PR116-1): EvoOceanWater.sample calls (the streaks), the flow snow's points rewritten
+     * (integrated and filled) and the attributes marked for upload (version moves), over 10 frames each: paused with
+     * nothing changed (nothing to redo), running at detail 2 (the flow snow hidden: nothing to integrate or upload),
+     * running at detail 3 with clarity 1 (only the drawn 450 of 900). Then the paused changes that must redraw. */
+    const api = ctx.EvoOceanWater, realSample = api.sample;
+    let samples = 0; api.sample = function () { samples++; return realSample.apply(this, arguments); };
+    const flowSnow = rec.scene.children.find(o => o.isPoints && o.material.vertexShader === ctx.EvoOceanShaders.SNOW_FLOW_VS);
+    const snowA = () => flowSnow.geometry.attributes.position, lineA = lines.geometry.attributes.position;
+    const inTank = (q, n) => Array.from(q.slice(0, 3 * n)).every((v, i) => Number.isFinite(v) &&
+      (i % 3 === 0 ? Math.abs(v) <= W / 2 : i % 3 === 2 ? Math.abs(v) <= HH / 2 : v <= 0 && v >= -D));
+    w.water = { abi: 1, flags: 3, cols: 2, rows: 2, layers: 7, frame: w.tick, generation: 2,
+      width: W, height: HH, depth: D, depths: Float32Array.from([0, 16, 32, 120, 208, 224, 240]), velocity };
+    w.frozen = false; await frame(w); w.water.frame = w.tick; await frame(w);
+    async function measure(frames, delta) {
+      const c = { samples: 0, snowMoved: 0, snowUploads: 0, lineUploads: 0 };
+      for (let f = 0; f < frames; f++) {
+        if (delta !== 0) w.water.frame = w.tick;
+        const p0 = snowA().array.slice(), sv = snowA().version, lv = lineA.version; samples = 0;
+        await frame(w, -1, delta);
+        const p1 = snowA().array;
+        for (let i = 0; i < 900; i++) if (p1[3 * i] !== p0[3 * i] || p1[3 * i + 1] !== p0[3 * i + 1] || p1[3 * i + 2] !== p0[3 * i + 2]) c.snowMoved++;
+        c.samples += samples; c.snowUploads += snowA().version !== sv ? 1 : 0; c.lineUploads += lineA.version !== lv ? 1 : 0;
+      }
+      return c;
+    }
+    const work = out.waterWork = {};
+    work.running3 = await measure(10, 0.032);
+    w.frozen = true; work.paused = await measure(10, 0);
+    w.frozen = false; scene.setQuality(2); work.running2 = await measure(10, 0.032);
+    scene.setQuality(3); w.water.frame = w.tick; await frame(w);
+    out.water.returnsAtDetail3 = snowA().array.slice(0, 1350).some((v, i) => v !== 0) && inTank(snowA().array, 450) && flowSnow.visible;
+    out.water.pausedSkips = work.paused.samples === 0 && work.paused.snowUploads === 0 && work.paused.lineUploads === 0;
+    out.water.hiddenSnowSkips = work.running2.snowMoved === 0 && work.running2.snowUploads === 0 && work.running2.samples === 900 * 10;
+    out.water.drawnSnowOnly = work.running3.snowMoved === 450 * 10 && work.running3.snowUploads === 10 && work.running3.samples === 900 * 10;
+    /* paused, but something changed: each redraws once */
+    w.frozen = true; await frame(w, -1, 0);
+    let sv = snowA().version, lv = lineA.version;
+    scene.setClarity(0); await frame(w, -1, 0);
+    out.water.pausedClarity = snowA().version === sv + 1 && inTank(snowA().array, 900);
+    scene.setClarity(1); await frame(w, -1, 0);
+    lv = lineA.version; w.water = Object.assign({}, w.water, { velocity: velocity.map((v, i) => i % 3 === 0 ? -v : v) }); samples = 0;
+    await frame(w, -1, 0);
+    out.water.pausedNewView = lineA.version === lv + 1 && samples === 900;
+    lv = lineA.version; w.epoch++; await frame(w, -1, 0);
+    out.water.pausedEpoch = lineA.version === lv + 1;
+    lv = lineA.version; scene.setReducedMotion(true); await frame(w, -1, 0); scene.setReducedMotion(false);
+    out.water.pausedReduced = lineA.version === lv + 1;
+    api.sample = realSample; w.frozen = false;
     return out;
   }
   if (opts.session === "policy") {
@@ -784,6 +832,7 @@ console.log("== water: actual scene positions and flow-mode snow");
 {
   const T = await side(WEB, "water", { session: "water" });
   for (const [name, pass] of Object.entries(T.water)) ok(pass, "water " + name);
+  console.log("  water work per 10 frames: " + JSON.stringify(T.waterWork));
 }
 if (argv.includes("--water-only")) process.exit(fails ? 1 : 0);
 console.log("== the session on " + WEB);

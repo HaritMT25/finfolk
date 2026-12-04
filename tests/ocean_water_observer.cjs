@@ -23,11 +23,11 @@ function pageCalls(m) {
 }
 function sample(m,i) {
   const allocated=m._water_test_allocations(), warm=m._water_test_capacity()>0;
-  assert.equal(m._oc_water_sync(i===5?65:33,i===5?37:19),1);
+  assert.equal(m._oc_water_sync(53,i===5?30:29),1);
   if(warm) assert.equal(m._water_test_allocations(),allocated,'C3: zero allocations on warm sample');
   assert.equal(m._oc_water_abi(),1);
   const ptr=m._oc_water_velocity(), n=m._oc_water_float_count();
-  assert.equal(n,m._oc_water_flags()?(i===5?65*37:33*19)*7*3:0);
+  assert.equal(n,m._oc_water_flags()?53*(i===5?30:29)*m._oc_water_layers()*3:0);
   assert(new Float32Array(HO.buffer(m),ptr,n).every(Number.isFinite));
   return [ptr,m._water_test_capacity(),HO.buffer(m).byteLength];
 }
@@ -133,7 +133,7 @@ async function offNodes(native) {
   for(const frame of [0,3]) {
     if(frame) m._oc_step(frame);
     const allocations=m._water_test_allocations();
-    assert.equal(m._oc_water_sync(33,19),1,'all-off valid request succeeds');
+    assert.equal(m._oc_water_sync(53,29),1,'all-off valid request succeeds');
     assert.equal(m._water_test_allocations(),allocations,'all-off request allocates nothing');
     assert.equal(m._oc_water_abi(),1);
     for(const key of ['flags','cols','rows','layers','float_count','frame','depths','velocity'])

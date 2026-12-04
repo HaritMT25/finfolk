@@ -19,7 +19,8 @@ const HO=require('../web/ocean_handoff.js');
   assert.equal(p.T.lastS.water,null,'paused frame zero draws nothing');
   runPage(p,1);
   let s=p.T.lastS;assert(s.water && s.water.flags===3,'actual page water provider');
-  assert.equal(s.water.cols,33);assert.equal(s.water.rows,19);assert.equal(s.water.layers,7);
+  assert.equal(s.water.layers,p.M._oc_water_layers(),'the page reads the module layer count');assert.equal(s.water.layers,15);
+  assert.deepEqual([s.water.cols,s.water.rows],Array.from(p.ctx.EvoOceanWater.gridFor(p.T.runCfg,p.T.W,p.T.H,15)));assert.equal(s.water.cols,53);assert.equal(s.water.rows,29);
   let syncs=0;const real=p.M._oc_water_sync;p.M._oc_water_sync=(...a)=>{syncs++;return real(...a);};
   const before=s.water.velocity.slice();p.raf(performance.now());p.raf(performance.now());assert.equal(syncs,0,'same frame cached through real snapshots');
   runPage(p,1);s=p.T.lastS;assert.equal(syncs,1,'new rendered state samples once');
@@ -41,6 +42,29 @@ const HO=require('../web/ocean_handoff.js');
   }
   p.M.wasmMemory.grow(1);s=p.T.lastS;assert.equal(s.buf,HO.buffer(p.M));assert.equal(s.water.velocity.buffer,s.buf);
   assert.equal(syncs,1,'heap growth rebind without resampling');
+  // PR116-6: an allocating export between two snapshots (the heap grows; the export's own growth, else grow(1)):
+  // the next snapshot's s.water is rebound to the live heap, finite, equal to direct reads of the module's grid,
+  // and its interpolation equals the same interpolation over those direct reads.
+  const W=p.ctx.EvoOceanWater,pts=[[417.3,251.9,3],[1501.1,903.7,61],[960,540,200]];
+  for(const [key,args] of [['_oc_inspect',[1]],['_oc_summary',[]],['_oc_wiring',[]]]) {
+    p.raf(performance.now());const a=p.T.lastS.water,heapA=HO.buffer(p.M);
+    p.M[key](...args);const grewItself=HO.buffer(p.M)!==heapA;if(!grewItself)p.M.wasmMemory.grow(1);
+    assert.notEqual(HO.buffer(p.M),heapA,key+' grew the heap');assert.equal(a.velocity.length,0,key+': the old view is detached');
+    p.raf(performance.now());s=p.T.lastS;const v=s.water,buf=HO.buffer(p.M);
+    assert.equal(v.velocity.buffer,buf,key+': velocity rebound');assert.equal(v.depths.buffer,buf,key+': depths rebound');
+    assert(v.velocity.length>0&&v.velocity.every(Number.isFinite)&&v.depths.every(Number.isFinite),key+': finite');
+    const direct={...v,depths:new Float32Array(buf,p.M._oc_water_depths(),p.M._oc_water_layers()),
+      velocity:new Float32Array(buf,p.M._oc_water_velocity(),p.M._oc_water_float_count())};
+    assert.deepEqual(Array.from(v.velocity),Array.from(direct.velocity),key+': equals the module grid');
+    assert.deepEqual(Array.from(v.velocity),expectedVelocity,key+': unchanged values');
+    for(const [x,y,d] of pts){const o1=[0,0,0],o2=[0,0,0];W.sample(v,x,y,d,o1);W.sample(direct,x,y,d,o2);
+      assert(o1.every(Number.isFinite),key+': finite sample');assert.deepEqual(o1,o2,key+': sample equals direct');}
+    console.log(`  growth after ${key}: ${grewItself?'the export grew the heap':'grow(1) after the export'}; rebound, finite, equal`);
+  }
+  assert.equal(syncs,1,'growth between snapshots rebinds without resampling');
+  // The module's grid resampled directly (the same frame): the same values the page draws.
+  assert.equal(real(s.water.cols,s.water.rows),1);
+  assert.deepEqual(Array.from(new Float32Array(HO.buffer(p.M),p.M._oc_water_velocity(),p.M._oc_water_float_count())),Array.from(p.T.lastS.water.velocity.buffer===HO.buffer(p.M)?p.T.lastS.water.velocity:expectedVelocity),'direct resample equals the drawn grid');
   p.edit('waveSpeed',0);p.raf(performance.now());s=p.T.lastS;assert.equal(s.water.flags,1,'live wave edit refresh');
   const saved=await savedWorld(p),epoch=p.T.worldEpoch;
   await openWorldConfirmed(p,saved.bytes,saved.name);await until(()=>p.T.worldEpoch!==epoch,'same-size world replacement');

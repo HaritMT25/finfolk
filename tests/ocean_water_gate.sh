@@ -11,3 +11,5 @@ git show 613c517:web/evo_ocean.js > "$out/base.js"
 git show 613c517:web/evo_ocean.wasm > "$out/evo_ocean.wasm"
 node --expose-gc tests/ocean_water_observer.cjs "$out/probe.js" "$out/native.txt" "$out/base.js"
 node tests/ocean_water_observer_guards.cjs "$out/probe.js" "$out/native.txt" "$out/base.js"
+# The displayed (interpolated) water against direct engine samples: small, odd, deep and normal tanks.
+node tests/ocean_water_accuracy.cjs "$out/probe.js"

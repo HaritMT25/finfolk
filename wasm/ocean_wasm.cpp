@@ -637,7 +637,8 @@ EVO_EXPORT const float* oc_predator_data()     { return g_predators.data(); }
 EVO_EXPORT const float* oc_predator_depth()    { return g_predDepth.data(); }
 EVO_EXPORT const double* oc_stats()            { return g_stats; }
 EVO_EXPORT int oc_stats_len()                  { return kStatsLen; }
-// ABI 1: endpoint-inclusive [layer][row][col][vx,vy,vd], depth positive down.
+// ABI 1: endpoint-inclusive [layer][row][col][vx,vy,vd], depth positive down;
+// oc_water_layers() depth knots (oceanwater::kLayers) placed by the field (water_sampler.hpp placeKnots).
 // Counts/pointers describe only the last successful sync; refusal clears them.
 EVO_EXPORT int oc_water_sync(int cols, int rows) {
     if (!g_world) { g_water.clear(); return 0; }

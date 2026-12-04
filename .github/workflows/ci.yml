@@ -380,7 +380,7 @@ jobs:
         run: node tests/ocean_turbo_handoff.js
       - name: The appearance fish's gene slots (node)
         run: node tests/ocean_appearance_slots_tests.cjs
-      - name: Visible water observer (native/Wasm nodes, continuation, main cross-build)
+      - name: Visible water observer (native/Wasm nodes, continuation, main cross-build) and the displayed water vs the engine
         run: bash tests/ocean_water_gate.sh
       - name: Ocean parity (FAST subset), guards and unit checks
         run: FAST=1 JOBS=$(nproc) bash wasm/ocean_parity.sh

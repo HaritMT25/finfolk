@@ -38,7 +38,7 @@ interface OceanModule {
   _free(ptr: number): void;
   /** 1, or 0 with oc_last_error() set (the previous world kept); cfgJson: a C string or 0 */
   _oc_init(seed: number, width: number, height: number, depth: number, population: number, cfgJson: number): number;
-  /** ABI 1: borrowed endpoint grids of [layer][row][col][vx,vy,vd]; vd points down. */
+  /** ABI 1: borrowed endpoint grids of [layer][row][col][vx,vy,vd] (oc_water_layers() layers at the module's depth knots); vd points down. */
   _oc_water_sync(cols: number, rows: number): number;
   _oc_water_abi(): number;
   _oc_water_flags(): number;
@@ -177,7 +177,9 @@ interface OceanWaterView {
 interface EvoOceanWaterApi {
   createReader(): { read(m: OceanModule, cfg: Record<string, any>, epoch: number, width: number, height: number, depth: number): OceanWaterView | null; reset(): void };
   sample(w: OceanWaterView, x: number, y: number, depth: number, out: number[]): void;
-  createParticles(count: number, random: () => number, inset?: number): { xyz: Float32Array; update(w: OceanWaterView, epoch: number, dt: number, walls: boolean, settling: number, reduced: boolean): void; reset(): void };
+  /** the page's grid request [cols, rows] for a config, tank and the module's layer count, or null when the budget cannot resolve its waves */
+  gridFor(cfg: Record<string, any>, width: number, height: number, layers: number): [number, number] | null;
+  createParticles(count: number, random: () => number, inset?: number): { xyz: Float32Array; update(w: OceanWaterView, epoch: number, dt: number, walls: boolean, settling: number, reduced: boolean, n?: number): void; reset(): void };
 }
 declare var EvoOceanWater: EvoOceanWaterApi | null | undefined;
 /** Views over one oc_sync's buffers (borrowed: valid until the next sync, a new world, or a growth of
