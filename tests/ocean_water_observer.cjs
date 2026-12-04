@@ -1,6 +1,6 @@
-// C1–C4: simulation/continuation identity, bounded display storage, off A/A.
-// Requires the test-only probe built from ocean_water_probe.cpp, optional
-// native node-digest file and base module. No canonical checkpoint byte
+// C1–C4: simulation/continuation identity, bounded display storage, cross-build off.
+// Requires the test-only probe built from ocean_water_probe.cpp, plus
+// native node-digest file and main 613c517 module (both required). No canonical checkpoint byte
 // equality is claimed for an active observer: Ocean saves all linear memory.
 'use strict';
 const assert = require('node:assert/strict');
@@ -8,6 +8,7 @@ const fs = require('node:fs'), path = require('node:path'), vm = require('node:v
 const HO = require('../web/ocean_handoff.js');
 const modulePath = path.resolve(process.argv[2] || '/tmp/water1_probe.js');
 const create = require(modulePath);
+const {fingerprint: pageFingerprint}=require('./ocean_turbo_handoff.js');
 const E1 = {currentStrength:5,deepCurrent:true,waveSpeed:6,foodDrift:true,lightEnabled:true,depthCostScaled:true,cHold:.05,cPress:.03};
 const cases = [E1,{currentStrength:5,deepCurrent:true},{waveSpeed:6},
   {...E1,walls:true},{currentStrength:5,waveSpeed:6,toroidal:true},E1,{}];
@@ -26,7 +27,7 @@ function sample(m,i) {
   if(warm) assert.equal(m._water_test_allocations(),allocated,'C3: zero allocations on warm sample');
   assert.equal(m._oc_water_abi(),1);
   const ptr=m._oc_water_velocity(), n=m._oc_water_float_count();
-  assert.equal(n,(i===5?65*37:33*19)*7*3);
+  assert.equal(n,m._oc_water_flags()?(i===5?65*37:33*19)*7*3:0);
   assert(new Float32Array(HO.buffer(m),ptr,n).every(Number.isFinite));
   return [ptr,m._water_test_capacity(),HO.buffer(m).byteLength];
 }
@@ -115,11 +116,16 @@ async function runCase(i,native) {
   assert.equal(m._water_test_capacity(),0);assert.equal(m._oc_water_velocity(),0);
   assert.equal(m._oc_water_sync(1,19),0); assert.equal(m._oc_water_float_count(),0);
 }
-async function offAA(factory,label) {
-  const a=await factory(), b=await factory(); init(a,{});init(b,{});
-  for(let i=0;i<220;++i) {a._oc_step(1);pageCalls(a);b._oc_step(1);pageCalls(b);}
-  assert(Buffer.from(image(a)).equals(Buffer.from(image(b))),'C4: off A/A '+label);
-  console.log('C4',label,'off, existing page calls, 220 steps: complete images byte-identical; zero sampler calls');
+// Cross-build page-export identity. Complete memory images have different
+// code/static/allocator layouts, so compare the existing full page fingerprint
+// at every step; full native/Wasm parity additionally checks hidden state.
+async function offCross(headFactory,baseFactory) {
+  const a=await headFactory(), b=await baseFactory(); init(a,{});init(b,{});
+  for(let i=0;i<=220;++i) {
+    assert.equal(pageFingerprint(a),pageFingerprint(b),'C4: head vs main page exports at '+i);
+    if(i<220) {a._oc_step(1);pageCalls(a);b._oc_step(1);pageCalls(b);}
+  }
+  console.log('C4 head vs main 613c517: all page exports identical at 221 frames, zero sampler calls');
 }
 async function offNodes(native) {
   // Explicit ABI requests use a separate instance from C4's sampler-free page.
@@ -137,14 +143,19 @@ async function offNodes(native) {
   }
   console.log('PASS all-off native/Wasm nodes at frames 0/3; empty ABI; zero sampler allocations');
 }
-(async()=>{
+function requireInputs(nativePath, basePath) {
+  assert(nativePath, 'native digest file is required (build ocean_water_probe.cpp)');
+  assert(basePath, 'main 613c517 module is required for cross-build C4');
+}
+module.exports={offCross,requireInputs};
+if(require.main===module) (async()=>{
+  requireInputs(process.argv[3],process.argv[4]);
   const native=process.argv[3]?new Map(fs.readFileSync(process.argv[3],'utf8').trim().split('\n').map(l=>{const a=l.split(' ');return [a[0]+' '+a[1],a[2]];})):null;
   const capability=await create();
   assert.equal(typeof capability._oc_water_sync,'function','water sampler export missing');
   assert.equal(typeof capability._water_test_fingerprint,'function','build the full-fingerprint test wrapper first');
-  await offAA(create,'head');
-  if(process.argv[4]) await offAA(require(path.resolve(process.argv[4])),'main/base');
+  await offCross(create,require(path.resolve(process.argv[4])));
   await offNodes(native);
   for(let i=0;i<6;++i) {await runCase(i,native);if(global.gc)global.gc();}
-  console.log('PASS C1–C3 and C4 same-build off A/A (active images intentionally may differ; canonical cross-build identity is covered by full parity)');
+  console.log('PASS C1–C3 and C4 cross-build off page exports (active images intentionally may differ; canonical cross-build identity is covered by full parity)');
 })().catch(e=>{console.error(e);process.exitCode=1;});

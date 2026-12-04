@@ -5,7 +5,7 @@
 #include "ocean_world.hpp"
 
 namespace oceanwater {
-inline constexpr int kAbi = 1, kLayers = 7, kMaxAxis = 257;
+inline constexpr int kAbi = 1, kLayers = 7, kMaxAxis = 257, kMaxSamples = 24576;
 struct Sampler {
     int flags = 0, cols = 0, rows = 0;
     std::uint64_t frame = 0;
@@ -17,9 +17,10 @@ struct Sampler {
         std::vector<float>().swap(velocity); scratch.reset();
     }
     bool sync(const OceanWorld& w, int c, int r) {
-        if (c < 2 || r < 2 || c > kMaxAxis || r > kMaxAxis) { clear(); return false; }
+        if (c < 2 || r < 2 || c > kMaxAxis || r > kMaxAxis || c * r * kLayers > kMaxSamples) { clear(); return false; }
         const int active = (w.currentActive() ? 1 : 0) | (w.ocfg.waveSpeed > 0 ? 2 : 0);
-        if (!active) { clear(); return true; }
+        // Before the first step the eddy centres have not advanced. Draw nothing.
+        if (!active || w.frame == 0) { clear(); return true; }
         const auto p = w.transportParams();
         if (p.width <= 0 || p.height <= 0 || !std::isfinite(p.D) || p.D <= 0) { clear(); return false; }
         // Without waves the deep-current transition spans D/2; retain quarter-depth nodes.

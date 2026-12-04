@@ -131,6 +131,7 @@ jobs:
           node-version: "20.x"
       - run: node tests/ocean_shader_slots_tests.cjs
       - run: node tests/ocean_materials_tests.cjs
+      - run: node tests/ocean_water_visual.cjs
       - run: node tests/ocean_render_opt_tests.cjs
       - run: node tests/ocean_mock_three_tests.mjs
       # the render-perf tools' browser lock: interleavings of two contenders, then real processes at the same instant
@@ -157,6 +158,8 @@ jobs:
       - run: node tests/ui_inspector_tests.cjs
       - run: node tests/classic_safety_tests.cjs
       - run: node tests/ocean_setup_shape_tests.cjs
+      - run: node tests/ocean_water_page.cjs
+      - run: node tests/ocean_water_contract.cjs
 
   # tools/redqueen (the Red Queen tournament tooling) on the Python versions it must run on: the
   # serial job's ctest runs it on the runner image's python3 (3.12); this job builds the serial app
@@ -357,6 +360,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: mymindstorm/setup-emsdk@v16
         with:
           actions-cache-folder: emsdk-cache
@@ -375,6 +380,8 @@ jobs:
         run: node tests/ocean_turbo_handoff.js
       - name: The appearance fish's gene slots (node)
         run: node tests/ocean_appearance_slots_tests.cjs
+      - name: Visible water observer (native/Wasm nodes, continuation, main cross-build)
+        run: bash tests/ocean_water_gate.sh
       - name: Ocean parity (FAST subset), guards and unit checks
         run: FAST=1 JOBS=$(nproc) bash wasm/ocean_parity.sh
       # The appearance-off twin of the live-knob case, as the weekly

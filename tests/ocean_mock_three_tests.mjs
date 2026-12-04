@@ -370,11 +370,15 @@ async function side(web, tag, opts) {
       submerged: depths.every(d=>d <= 0 && d >= -D), spread: Math.max(...depths) - Math.min(...depths) > D * .8,
       up: l[1] > l[4], snowShader: snow.material.vertexShader === ctx.EvoOceanShaders.SNOW_FLOW_VS,
       oneSnow: snows.length === 2 && snows.filter(o => o.visible).length === 1 };
+    out.water.clarityInitial = snow.geometry.drawRange.count === 450;
+    scene.setClarity(0);out.water.clarityLater = snow.geometry.drawRange.count === 900;
+    scene.setClarity(1);out.water.clarityLater &&= snow.geometry.drawRange.count === 450;
     let p = snow.geometry.attributes.position.array, before = p.slice();
+    out.water.glassInset = Array.from(p).every((v,i)=>i%3===1 || Math.abs(v) <= (i%3===0?W:HH)/2-15);
     const i = Array.from({length:900},(_,i)=>i*3).find(i=>Math.abs(p[i])<W*.4 && Math.abs(p[i+2])<HH*.4 && p[i+1]<-20 && p[i+1]>-D+20);
     w.water.frame = w.tick; await frame(w); p = snow.geometry.attributes.position.array;
     out.water.displacement = Math.abs(p[i]-before[i]-.64)<.0002 && Math.abs(p[i+2]-before[i+2]+.32)<.0002 && Math.abs(p[i+1]-before[i+1]-.144)<.0002;
-    before = p.slice(); w.water.frame = w.tick; await frame(w, -1, 0);
+    before = p.slice(); w.frozen = true; await frame(w, -1, 0);
     out.water.paused = p.every((v,i)=>v===before[i]);
     scene.setReducedMotion(true); w.water.frame = w.tick; await frame(w);
     out.water.reduced = p.every((v,i)=>v===before[i]) && !snow.visible;

@@ -1561,8 +1561,6 @@
       glassGeo.attributes.position.needsUpdate = true;
       glassGeo.attributes.normal.needsUpdate = true;
     }
-    var streak = new Float32Array(STREAKS * 4);   /* x, y, age, life */
-    for (var si = 0; si < STREAKS; si++) streak[4 * si + 2] = streak[4 * si + 3] = 1;
 
     /* selection and hover rings */
     function Ring(strength) {
@@ -1816,7 +1814,6 @@
       o.commit(k);
       buildGlass();
       glass.visible = WALLS;
-      for (var s = 0; s < STREAKS; s++) streak[4 * s + 2] = streak[4 * s + 3] = 1;   /* respawn */
       trailLen = 0;
       resetView(false);
     }
@@ -2230,12 +2227,13 @@
         P[3 * k + 2] = Math.max(0, Math.min(H, y - vy * tail)) - halfH; Aa[k++] = 0;
       }
       currents.commit(k);
-      if (!waterSnow) waterSnow = api.createParticles(SNOW, vrand);
+      if (!waterSnow) waterSnow = api.createParticles(SNOW, vrand, Math.min(15, W / 4, H / 4));
       waterSnow.update(water, s.worldEpoch, dtSim, WALLS, 3.5, reduced);
       if (!snowFlowPoints) {
         var flowGeo = new THREE.BufferGeometry();
         flowGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(SNOW * 3), 3).setUsage(THREE.DynamicDrawUsage));
         flowGeo.setAttribute("seed", snowGeo.attributes.seed);
+        flowGeo.setDrawRange(0, snowGeo.drawRange.count);
         var flowMat = binder.environment({ vertexShader: SHADERS.SNOW_FLOW_VS, fragmentShader: SNOW_FS,
           uniforms: snowMat.uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
         snowFlowPoints = new THREE.Points(flowGeo, flowMat);
@@ -2512,6 +2510,7 @@
       floorMat.uniforms.uWater.value.set(w[0], w[1], w[2]);
       snowMat.uniforms.uCol.value.set(C.snow[0] * sn[0], C.snow[1] * sn[0], C.snow[2] * sn[0]);
       snowGeo.setDrawRange(0, Math.round(SNOW * sn[1]));
+      if (snowFlowPoints) snowFlowPoints.geometry.setDrawRange(0, snowGeo.drawRange.count);
       shadowMat.uniforms.uAlpha.value = mix("shadow");   /* shared with the appearance fish's shadows */
       foodMat.uniforms.uFoodShade.value = mix("foodShade");
       foodMat.uniforms.uFoodGain.value = mix("foodGain");

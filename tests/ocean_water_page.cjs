@@ -15,10 +15,13 @@ const HO=require('../web/ocean_handoff.js');
   assert.equal(calls,0,'C4: default page makes zero sampler calls');assert.equal(off.T.lastS.water,null);
   const cfg=encodeURIComponent(JSON.stringify({currentStrength:5,deepCurrent:true,waveSpeed:6}));
   const p=await bootPage('?seed=7&pop=12&guide=0&intro=0&cfg='+cfg);
+  if(!p.T.paused)p.key(' ');
+  assert.equal(p.T.lastS.water,null,'paused frame zero draws nothing');
+  runPage(p,1);
   let s=p.T.lastS;assert(s.water && s.water.flags===3,'actual page water provider');
   assert.equal(s.water.cols,33);assert.equal(s.water.rows,19);assert.equal(s.water.layers,7);
   let syncs=0;const real=p.M._oc_water_sync;p.M._oc_water_sync=(...a)=>{syncs++;return real(...a);};
-  const before=s.water.velocity.slice();p.T.lastS;assert.equal(syncs,0,'same frame cached');
+  const before=s.water.velocity.slice();p.raf(performance.now());p.raf(performance.now());assert.equal(syncs,0,'same frame cached through real snapshots');
   runPage(p,1);s=p.T.lastS;assert.equal(syncs,1,'new rendered state samples once');
   assert(s.water.velocity.some((v,i)=>v!==before[i]),'live field evolves');
   const fresh=(get,n,Ctor)=>Array.from(new Ctor(HO.buffer(p.M),get(),n));
@@ -26,6 +29,16 @@ const HO=require('../web/ocean_handoff.js');
   assert.deepEqual(Array.from(s.depth),fresh(()=>p.M._oc_creature_depth(),s.n,Float32Array));
   assert.deepEqual(Array.from(s.food),fresh(()=>p.M._oc_food_xy(),s.fc*2,Float32Array));
   assert.deepEqual(Array.from(s.foodDepth),fresh(()=>p.M._oc_food_depth(),s.fc,Float32Array));
+  const expectedDepths=Array.from(s.water.depths),expectedVelocity=Array.from(s.water.velocity);
+  const checkWater=()=>{s=p.T.lastS;assert.deepEqual(Array.from(s.water.depths),expectedDepths);assert.deepEqual(Array.from(s.water.velocity),expectedVelocity);};
+  // Growth after snapshot, before takeSample returns, then fresh(s) in the SAME frame.
+  const summary=p.M._oc_summary;let grew=false;
+  p.M._oc_summary=(...a)=>{const ret=summary(...a);if(!grew){grew=true;p.M.wasmMemory.grow(1);}return ret;};
+  p.raf(performance.now()+5000);assert(grew,'summary between snapshot and fresh allocated');checkWater();p.M._oc_summary=summary;
+  // Paused allocations used by a fish card, wiring and family lines.
+  for(const [key,args] of [['_oc_inspect',[0]],['_oc_wiring',[]],['_oc_families',[8]]]) {
+    p.M[key](...args);p.M.wasmMemory.grow(1);checkWater();p.raf(performance.now());checkWater();
+  }
   p.M.wasmMemory.grow(1);s=p.T.lastS;assert.equal(s.buf,HO.buffer(p.M));assert.equal(s.water.velocity.buffer,s.buf);
   assert.equal(syncs,1,'heap growth rebind without resampling');
   p.edit('waveSpeed',0);p.raf(performance.now());s=p.T.lastS;assert.equal(s.water.flags,1,'live wave edit refresh');

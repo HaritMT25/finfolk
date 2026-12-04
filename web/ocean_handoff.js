@@ -862,7 +862,7 @@
   /** @param {WorldHeader} h @returns {WorldExpect} */
   function worldExpect(h) {
     return { w: h.setup.width, h: h.setup.height, d: h.start.depth, frame: h.frame, fish: h.fish, food: h.food, pred: h.predators,
-             walls: h.setup.walls, picked: !!h.picked, policy: brainPolicy(h.runCfg) };
+             walls: h.setup.walls, picked: !!h.picked, waterActive: Number(h.runCfg.currentStrength) > 0 || Number(h.runCfg.waveSpeed) > 0, policy: brainPolicy(h.runCfg) };
   }
   /* "" or how a module's world (worldNow) differs from the one expected */
   /** @param {WorldNow} a @param {WorldExpect} e */
@@ -892,7 +892,11 @@
     if (typeof M._oc_summary === "function") f64(M, M._oc_summary(), M._oc_summary_len());
     if (typeof M._oc_families === "function") { var k = M._oc_families(8); f64(M, M._oc_families_data(), 2 * k); }
     if (a.fish && typeof M._oc_inspect === "function" && M._oc_inspect(0)) f64(M, M._oc_inspect_info(), M._oc_inspect_len());
+    if (expect.waterActive !== false && typeof M._oc_water_sync === "function" && M._oc_water_sync(2, 2) !== 1)
+      return { ok: false, why: "water sampler refused the opened world" };
     M._oc_step(1);
+    if (expect.waterActive !== false && typeof M._oc_water_sync === "function" && M._oc_water_sync(2, 2) !== 1)
+      return { ok: false, why: "water sampler refused after one step" };
     var b = worldNow(M);
     if (b.frame !== a.frame + 1) return { ok: false, why: "one step took it from frame " + a.frame + " to " + b.frame };
     if (b.w !== a.w || b.h !== a.h || b.d !== a.d) return { ok: false, why: "one step changed its tank" };

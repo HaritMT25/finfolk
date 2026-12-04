@@ -168,9 +168,7 @@ interface OceanModule {
 
 /* ---------------- one frame of the world: web/ocean.js snapshot() ---------------- */
 
-/** Views over one oc_sync's buffers (borrowed: valid until the next sync, a new world, or a growth of
- * the memory: ocean.js fresh() cuts them again). Per fish c: segs[12c ..], depth[c], ids[c],
- * body[2c ..], colors[3c ..], app[63c ..]. */
+/** Display grid borrowed until resync or heap growth; the reader preserves numeric pointers for rebinding. */
 interface OceanWaterView {
   abi: number; flags: number; cols: number; rows: number; layers: number; frame: number;
   generation: number; width: number; height: number; depth: number;
@@ -179,9 +177,12 @@ interface OceanWaterView {
 interface EvoOceanWaterApi {
   createReader(): { read(m: OceanModule, cfg: Record<string, any>, epoch: number, width: number, height: number, depth: number): OceanWaterView | null; reset(): void };
   sample(w: OceanWaterView, x: number, y: number, depth: number, out: number[]): void;
-  createParticles(count: number, random: () => number): { xyz: Float32Array; update(w: OceanWaterView, epoch: number, dt: number, walls: boolean, settling: number, reduced: boolean): void; reset(): void };
+  createParticles(count: number, random: () => number, inset?: number): { xyz: Float32Array; update(w: OceanWaterView, epoch: number, dt: number, walls: boolean, settling: number, reduced: boolean): void; reset(): void };
 }
 declare var EvoOceanWater: EvoOceanWaterApi | null | undefined;
+/** Views over one oc_sync's buffers (borrowed: valid until the next sync, a new world, or a growth of
+ * the memory: ocean.js fresh() cuts them again). Per fish c: segs[12c ..], depth[c], ids[c],
+ * body[2c ..], colors[3c ..], app[63c ..]. */
 interface OceanSnapshot {
   buf: ArrayBuffer;
   worldEpoch: number;
@@ -282,7 +283,7 @@ interface WorldRead {
 /** a module's world, read (worldNow), and what a header says it is (worldExpect) */
 interface WorldNow {
   policy: string; w: number; h: number; d: number; fish: number; food: number; pred: number; walls: boolean; frame: number }
-interface WorldExpect extends WorldNow { picked: boolean }
+interface WorldExpect extends WorldNow { picked: boolean; waterActive?: boolean }
 /** headerProblem's rules: the sheet's keys and live keys, the size limits, Save setup's version */
 interface HeaderRules {
   keys: Record<string, ConfigKey>;

@@ -640,8 +640,8 @@ EVO_EXPORT int oc_stats_len()                  { return kStatsLen; }
 // ABI 1: endpoint-inclusive [layer][row][col][vx,vy,vd], depth positive down.
 // Counts/pointers describe only the last successful sync; refusal clears them.
 EVO_EXPORT int oc_water_sync(int cols, int rows) {
-    if (!g_world) { g_water.clear(); g_error = "water: no world"; return 0; }
-    if (!g_water.sync(*g_world, cols, rows)) { g_error = "water: invalid grid or nonfinite field"; return 0; }
+    if (!g_world) { g_water.clear(); return 0; }
+    if (!g_water.sync(*g_world, cols, rows)) { return 0; }
     return 1;
 }
 EVO_EXPORT int oc_water_abi() { return oceanwater::kAbi; }
