@@ -650,6 +650,7 @@
   }
   /* a new world (oc_init or oc_reset; a saved world opened), or one handed back by Turbo */
   function afterNewWorld(fromTurbo) {
+    if (waterReader) waterReader.reset();
     if (!fromTurbo) worldEpoch = ++epochHigh;   /* (the invariant above) */
     var w0 = W, h0 = H, d0 = D, g0 = WALLS;
     readWorld();
@@ -1030,7 +1031,8 @@
         if (g[0] === "Currents" || g[0] === "Waves" || g[0] === "Underwater light") {
           var pill = document.createElement("span");
           pill.className = "setup-status";
-          pill.textContent = g[0] === "Underwater light" ? "looks only" : "physics only · not drawn yet";
+          pill.textContent = g[0] === "Underwater light" ? "looks only" :
+            g[0] === "Currents" ? "sampled flow visible" : "flow visible · surface not drawn yet";
           h.appendChild(pill);
         }
         panel.appendChild(h);
@@ -2195,8 +2197,10 @@
   }
 
   /* ---------------- per-frame data ---------------- */
-  /* Called right after oc_sync: views over this sync's buffers only. */
+  var waterReader = window.EvoOceanWater ? window.EvoOceanWater.createReader() : null;
+  /* Sample before cutting ANY heap views: the first active request can grow memory. */
   function snapshot() {
+    var water = waterReader && turboState === "live" ? waterReader.read(M, runCfg, worldEpoch, W, H, D) : null;
     var buf = heap();
     var n = M._oc_creature_count(), fc = M._oc_food_count(), pc = M._oc_predator_count();
     return {
@@ -2214,6 +2218,7 @@
       vz: HAS_VZ ? new Float32Array(buf, M._oc_creature_vz(), n) : null,
       app: appearanceView(buf, n),
       bodyPlan: bodyView(buf, n),   /* the M2a body-plan diagnostics (s.body is the size / elongation pairs) */
+      water: water,
       curActive: false, curGrid: null, curCols: 0, curRows: 0
     };
   }

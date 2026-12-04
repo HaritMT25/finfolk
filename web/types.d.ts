@@ -38,6 +38,17 @@ interface OceanModule {
   _free(ptr: number): void;
   /** 1, or 0 with oc_last_error() set (the previous world kept); cfgJson: a C string or 0 */
   _oc_init(seed: number, width: number, height: number, depth: number, population: number, cfgJson: number): number;
+  /** ABI 1: borrowed endpoint grids of [layer][row][col][vx,vy,vd]; vd points down. */
+  _oc_water_sync(cols: number, rows: number): number;
+  _oc_water_abi(): number;
+  _oc_water_flags(): number;
+  _oc_water_cols(): number;
+  _oc_water_rows(): number;
+  _oc_water_layers(): number;
+  _oc_water_float_count(): number;
+  _oc_water_frame(): number;
+  _oc_water_depths(): number;
+  _oc_water_velocity(): number;
   _oc_reset(): number;
   _oc_step(n: number): void;
   /** refresh every exported buffer below from the world (after a step, before any read) */
@@ -160,6 +171,17 @@ interface OceanModule {
 /** Views over one oc_sync's buffers (borrowed: valid until the next sync, a new world, or a growth of
  * the memory: ocean.js fresh() cuts them again). Per fish c: segs[12c ..], depth[c], ids[c],
  * body[2c ..], colors[3c ..], app[63c ..]. */
+interface OceanWaterView {
+  abi: number; flags: number; cols: number; rows: number; layers: number; frame: number;
+  generation: number; width: number; height: number; depth: number;
+  depths: Float32Array; velocity: Float32Array;
+}
+interface EvoOceanWaterApi {
+  createReader(): { read(m: OceanModule, cfg: Record<string, any>, epoch: number, width: number, height: number, depth: number): OceanWaterView | null; reset(): void };
+  sample(w: OceanWaterView, x: number, y: number, depth: number, out: number[]): void;
+  createParticles(count: number, random: () => number): { xyz: Float32Array; update(w: OceanWaterView, epoch: number, dt: number, walls: boolean, settling: number, reduced: boolean): void; reset(): void };
+}
+declare var EvoOceanWater: EvoOceanWaterApi | null | undefined;
 interface OceanSnapshot {
   buf: ArrayBuffer;
   worldEpoch: number;
@@ -184,6 +206,7 @@ interface OceanSnapshot {
   /** the M2a body-plan preview's rows (diagnostic; web/ocean.js bodyView), or null when the world has none or
    * the module's layout is not this page's. Never read by the scene: `body` above is what it draws with. */
   bodyPlan: BodyPlanView | null;
+  water?: OceanWaterView | null;
   curActive: boolean;
   curGrid: Float32Array | null;
   curCols: number;
@@ -676,6 +699,7 @@ interface EvoOceanShadersApi {
   GLOW_VS: string;
   GLOW_FS: string;
   SNOW_VS: string;
+  SNOW_FLOW_VS: string;
   SNOW_FS: string;
   GLASS_VS: string;
   GLASS_FS: string;
@@ -927,6 +951,8 @@ interface MaterialBinderState {
 interface MaterialRenderResult extends MaterialActivation { ids?: string[] }
 /** The scene's material binder (EvoOceanMaterials.create): web/ocean_materials.js says what each does. */
 interface MaterialBinder {
+  /** Fixed environment programs, cached by their immutable options object. */
+  environment(options: object): any;
   define(kind: string, def: MaterialKindDef): void;
   prepare(kinds: string[]): void;
   material(kind: string, pass: string, variant: number): any;
