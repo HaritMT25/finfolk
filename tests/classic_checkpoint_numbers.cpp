@@ -5,6 +5,8 @@
 // time, the representable value just past each end of its range (an array: in
 // its first and in its last element). Each must be refused by that field's own
 // guard, by name, leaving the running world and its RNG as they were.
+// Inclusive boundaries reach the reader (some have tighter structural bounds),
+// fractions match truncated saves, and readInts stops at the first non-number.
 //
 // The preflight once took these key lists from std::initializer_list temporaries
 // picked by ?:. Their backing arrays end with the full-expression, so the loops
@@ -12,6 +14,8 @@
 // and AddressSanitizer reports stack-use-after-scope. CMake builds this test with
 // -fsanitize=address where the compiler supports it, so the read fails the test
 // even when the dead stack still happens to hold the old pointers.
+// The CMake probe checks compile/link support only. Runtime ASan/LSan support
+// must be checked where the test runs; see docs/classic_checkpoint_safety.md.
 #include "../wasm/evo_wasm.cpp"
 #include <cstdio>
 static int failures = 0;
@@ -43,8 +47,8 @@ int main() {
         "totalDeathsLogged", "clusterStride", "totalBirthsLogged", "reproStride"};
     for (const bool brain : {false, true}) {
         const char* mode = brain ? "format 2" : "format 1";
-        CHECK(evo_init(4242, 640, 480, 3, brain ? R"({"predatorBrain":true,"predatorCount":1,"targetFood":1})"
-                                                : R"({"predatorCount":1,"targetFood":1})") == 1);
+        CHECK(evo_init(4242, 640, 480, 3, brain ? R"({"predatorBrain":true,"predatorCount":2,"targetFood":2})"
+                                                : R"({"predatorCount":2,"targetFood":2})") == 1);
         const std::string good = evo_checkpoint();
         jsonm::Value base;
         std::string error;
@@ -80,8 +84,9 @@ int main() {
             if (!f.array) {
                 CHECK(saved.type == jsonm::Value::Type::Number); // a scalar the writer wrote
             } else if (saved.arr.empty()) {
-                saved.arr.push_back(number(0)); // an optional column: the guard still reads it
+                saved.arr.assign(2, number(0)); // optional columns also exercise first and last
             }
+            if (f.array) CHECK(saved.arr.size() >= 2);
             const std::string want = std::string(f.group) + "." + f.key +
                                      " cannot be converted to its checkpoint integer type";
             std::vector<size_t> where = {0};
@@ -106,10 +111,75 @@ int main() {
                     }
                 }
             }
+            auto withValue = [&](double value) {
+                auto j = base;
+                auto& v = slot(member(j, f.group), f.key);
+                if (f.array) v.arr[0] = number(value); else v = number(value);
+                return j;
+            };
+            auto load = [](const jsonm::Value& j) {
+                std::string text; jsonm::Writer writer(text); emit(writer, j);
+                return evo_load_checkpoint(text.c_str());
+            };
+            const std::string group = f.group, key = f.key;
+            const bool world = group == "world", counter = group == "counters";
+            const bool lowAccepted = counter || (world && key == "frame") ||
+                (f.array && (key == "alive" || key == "genes" || (group == "creatures" && key == "lineageId")));
+            const bool highAccepted = world || counter || (f.array &&
+                (key == "alive" || key == "genes" || (group == "creatures" && key == "lineageId") ||
+                 (brain && group == "predators" && (key == "parentId" || key == "sourceId"))));
+            const double low = world ? 0 : -f.range.high;
+            const double last = std::nextafter(f.range.high, 0.0);
+            for (const auto& edge : {std::pair{low, lowAccepted}, std::pair{last, highAccepted}}) {
+                const auto j = withValue(edge.first);
+                CHECK(checkpointNumbers(j)); // inclusive conversion range, independently of reader constraints
+                const int result = load(j);
+                if (edge.second) CHECK(result == 1);
+                else CHECK(result == 0 && std::string(evo_last_error()).starts_with("checkpoint load error: "));
+                CHECK(evo_load_checkpoint(good.c_str()) == 1);
+                ++cases;
+            }
+            const double value = f.array ? saved.arr[0].num : saved.num;
+            const auto fractional = withValue(value + .75);
+            CHECK(load(fractional) == 1);
+            const std::string fractionBytes = evo_checkpoint();
+            CHECK(load(withValue(std::trunc(value + .75))) == 1);
+            CHECK(fractionBytes == evo_checkpoint());
+            CHECK(evo_load_checkpoint(good.c_str()) == 1);
+            ++cases;
+            if (world) {
+                const int result = load(withValue(-.75));
+                const std::string error = evo_last_error(), bytes = result ? evo_checkpoint() : "";
+                CHECK(load(withValue(0)) == result);
+                CHECK(result ? bytes == evo_checkpoint() : error == evo_last_error());
+                CHECK(evo_load_checkpoint(good.c_str()) == 1);
+                ++cases;
+            }
+            if (f.array) {
+                // All effective integer columns stop reading at a non-number.
+                // Pin both the preflight and readInts without requiring a
+                // structurally valid shortened column for every downstream reader.
+                auto j = base;
+                auto& array = slot(member(j, f.group), f.key);
+                array.arr = {number(7), jsonm::Value{}, number(f.range.high)};
+                CHECK(checkpointNumbers(j));
+                std::vector<long long> ints;
+                CHECK(!jsonm::readInts(member(j, f.group), f.key, ints, size_t(-1)));
+                CHECK(ints == std::vector<long long>{7});
+                array.arr[1] = number(0);
+                CHECK(!checkpointNumbers(j) && want == g_error);
+                ++cases;
+            }
         }
-        // Every refusal left the loaded world, its RNG included, exactly as it was.
+        auto ignored = base;
+        slot(member(ignored, "signals"), "rle").arr = {jsonm::Value{}, number(0x1p63)};
+        std::string ignoredText; jsonm::Writer ignoredWriter(ignoredText); emit(ignoredWriter, ignored);
+        CHECK(evo_load_checkpoint(ignoredText.c_str()) == 1);
+        CHECK(good == evo_checkpoint()); // failed optional readInts leaves the initialized signals unchanged
+        // The control was restored after reader-boundary probes. Preflight
+        // refusals above independently check world-pointer and RNG preservation.
         CHECK(good == evo_checkpoint());
-        std::printf("%s: %zu guarded fields, %d refusals checked\n", mode, fields.size(), cases);
+        std::printf("%s: %zu guarded fields, %d numeric cases checked\n", mode, fields.size(), cases);
     }
     std::printf("classic checkpoint numbers: %d failures\n", failures);
     return failures ? 1 : 0;

@@ -58,6 +58,8 @@ Both record locally in the browser, never upload anything, and export CSV. Class
 
 Ocean can save a world while Turbo keeps running. Its world files carry the engine's WebAssembly hash and checksums, which makes them a different format from Classic's portable JSON checkpoints.
 
+Classic's browser has [resource ceilings for native checkpoint imports](docs/classic_checkpoint_safety.md).
+
 ## How it works
 
 ### Inherited brains
