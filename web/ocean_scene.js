@@ -1483,7 +1483,7 @@
       snowGeo.setAttribute("seed", new THREE.BufferAttribute(sd, 1));
     })();
     var snowUnit = snowGeo.attributes.position.array.slice();
-    var snowMat = new THREE.ShaderMaterial({
+    var snowMat = binder.environment({
       vertexShader: SNOW_VS, fragmentShader: SNOW_FS,
       uniforms: { uPx: foodMat.uniforms.uPx, uTime: common.uTime, uHalf: common.uHalf,
                   uFloorY: common.uFloorY, uFall: common.uDepth, uCol: { value: v3(C.snow) } },
@@ -2200,45 +2200,54 @@
       foodGeo.attributes.seed.needsUpdate = true;
     }
 
-    /* currents: streaks advected through the flow grid */
-    function sampleCurrent(s, x, y, out) {
-      var gx = (x - 32) / 64, gy = (y - 32) / 64;
-      var i0 = Math.max(0, Math.min(s.curCols - 1, Math.floor(gx))), j0 = Math.max(0, Math.min(s.curRows - 1, Math.floor(gy)));
-      var i1 = Math.min(s.curCols - 1, i0 + 1), j1 = Math.min(s.curRows - 1, j0 + 1);
-      var fx = Math.max(0, Math.min(1, gx - i0)), fy = Math.max(0, Math.min(1, gy - j0));
-      var g = s.curGrid, q00 = (j0 * s.curCols + i0) * 2, q10 = (j0 * s.curCols + i1) * 2;
-      var q01 = (j1 * s.curCols + i0) * 2, q11 = (j1 * s.curCols + i1) * 2;
-      for (var c = 0; c < 2; c++) {
-        var a = g[q00 + c] + (g[q10 + c] - g[q00 + c]) * fx;
-        var b = g[q01 + c] + (g[q11 + c] - g[q01 + c]) * fx;
-        out[c] = a + (b - a) * fy;
-      }
-    }
-    var vel = [0, 0];
+    /* Depth-aware water. The default shader/material and visual random
+     * sequence remain untouched until an active, validated water snapshot. */
+    var waterStreaks = null, waterSnow = null, snowFlowPoints = null, snowFlow = false;
+    var waterVelocity = [0, 0, 0];
     function fillCurrents(s, dtSim) {
-      if (!s.curActive || !s.curGrid) { currents.commit(0); return; }
-      var k = 0, P = currents.p, Aa = currents.a;
-      for (var i = 0; i < STREAKS; i++) {
-        var o = 4 * i;
-        if (streak[o + 2] >= streak[o + 3]) {
-          streak[o] = vrand() * W; streak[o + 1] = vrand() * H;
-          streak[o + 2] = 0; streak[o + 3] = 1.5 + vrand() * 3;
-        }
-        sampleCurrent(s, streak[o], streak[o + 1], vel);
-        if (dtSim > 0) {
-          streak[o] += vel[0] * dtSim; streak[o + 1] += vel[1] * dtSim;
-          streak[o + 2] += dtSim;
-          if (streak[o] < 0 || streak[o] > W || streak[o + 1] < 0 || streak[o + 1] > H) streak[o + 2] = streak[o + 3];
-        }
-        var sp = Math.hypot(vel[0], vel[1]);
-        if (sp < 2) continue;
-        var life = streak[o + 2] / streak[o + 3];
-        var a = Math.sin(Math.PI * Math.min(1, life)) * Math.min(1, sp / 70) * 0.85;
-        var x = streak[o] - halfW, z = streak[o + 1] - halfH;
-        P[3 * k] = x; P[3 * k + 1] = 6; P[3 * k + 2] = z; Aa[k++] = a;
-        P[3 * k] = x - vel[0] * 0.28; P[3 * k + 1] = 6; P[3 * k + 2] = z - vel[1] * 0.28; Aa[k++] = 0;
+      var water = s.water, api = window.EvoOceanWater;
+      if (!water || !api) {
+        if (waterStreaks) waterStreaks.reset();
+        if (waterSnow) waterSnow.reset();
+        snowFlow = false;
+        if (snowFlowPoints) snowFlowPoints.visible = false;
+        currents.commit(0); return;
+      }
+      if (!waterStreaks) waterStreaks = api.createParticles(STREAKS, vrand);
+      waterStreaks.update(water, s.worldEpoch, dtSim, WALLS, 0, reduced);
+      var xyz = waterStreaks.xyz, k = 0, P = currents.p, Aa = currents.a;
+      for (var i = 0; i < xyz.length; i += 3) {
+        var x = xyz[i], y = xyz[i + 1], d = xyz[i + 2];
+        api.sample(water, x, y, d, waterVelocity);
+        var vx = waterVelocity[0], vy = waterVelocity[1], vd = waterVelocity[2];
+        var speed = Math.hypot(vx, vy, vd);
+        if (!(speed > 0.00001)) continue;
+        var tail = Math.min(0.28, 16 / speed);
+        P[3 * k] = x - halfW; P[3 * k + 1] = -d; P[3 * k + 2] = y - halfH;
+        Aa[k++] = 0.85 * speed / (speed + 8);
+        P[3 * k] = Math.max(0, Math.min(W, x - vx * tail)) - halfW;
+        P[3 * k + 1] = -Math.max(0, Math.min(TD, d - vd * tail));
+        P[3 * k + 2] = Math.max(0, Math.min(H, y - vy * tail)) - halfH; Aa[k++] = 0;
       }
       currents.commit(k);
+      if (!waterSnow) waterSnow = api.createParticles(SNOW, vrand);
+      waterSnow.update(water, s.worldEpoch, dtSim, WALLS, 3.5, reduced);
+      if (!snowFlowPoints) {
+        var flowGeo = new THREE.BufferGeometry();
+        flowGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(SNOW * 3), 3).setUsage(THREE.DynamicDrawUsage));
+        flowGeo.setAttribute("seed", snowGeo.attributes.seed);
+        var flowMat = binder.environment({ vertexShader: SHADERS.SNOW_FLOW_VS, fragmentShader: SNOW_FS,
+          uniforms: snowMat.uniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+        snowFlowPoints = new THREE.Points(flowGeo, flowMat);
+        snowFlowPoints.frustumCulled = false;
+        snowFlowPoints.renderOrder = 6;
+        scene.add(snowFlowPoints);
+        profiler.watch(snowFlowPoints, "snow");
+      }
+      snowFlow = true;
+      var p = snowFlowPoints.geometry.attributes.position.array, sp = waterSnow.xyz;
+      for (var i = 0; i < sp.length; i += 3) { p[i] = sp[i] - halfW; p[i + 1] = -sp[i + 2]; p[i + 2] = sp[i + 1] - halfH; }
+      snowFlowPoints.geometry.attributes.position.needsUpdate = true;
     }
 
     /* the selected fish's recent path */
@@ -2369,7 +2378,8 @@
         hoverRing.position.set(s.segs[12 * hoverIdx] - halfW, fishY(s, hoverIdx) - 1.5, s.segs[12 * hoverIdx + 1] - halfH);
         hoverRing.scale.set(34, 34, 1);
       } else hoverRing.visible = false;
-      snow.visible = quality >= 3 && !reduced;
+      snow.visible = quality >= 3 && !reduced && !snowFlow;
+      if (snowFlowPoints) snowFlowPoints.visible = quality >= 3 && !reduced && snowFlow;
       if (causticFade < 1 && causticReady) {
         causticFade = Math.min(1, causticFade + dt / 1.4);
         floorMat.uniforms.uCausticAmt.value = causticAmt();   /* strong enough to read on the sand */

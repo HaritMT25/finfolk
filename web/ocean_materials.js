@@ -512,8 +512,15 @@
       });
     }
 
+    /* Environment programs have no fish variants or Look features. Keep their
+     * fixed materials here too; each caller owns one immutable options object. */
+    var environmentMaterials = new Map();
     /** @type {MaterialBinder} */
     var binder = {
+      environment: function (options) {
+        if (!environmentMaterials.has(options)) environmentMaterials.set(options, new THREE.ShaderMaterial(options));
+        return environmentMaterials.get(options);
+      },
       define: function (kind, def) {
         if (!hasOwn.call(KINDS, kind) || kind === "face") throw err("define(): unknown kind " + kind + " (the scene's: app, fish, pred; the faces are a Look's)");
         if (!def || !def.uniforms || !def.uniforms.body) throw err("define(" + kind + "): its uniforms by pass ({body, shadow})");

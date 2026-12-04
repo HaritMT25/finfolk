@@ -365,6 +365,18 @@
     "  gl_PointSize = max(1.0, 3.2 * uPx / -mv.z);",
     "}"
   ].join("\n");
+  // Flow-mode snow keeps the CPU's advected XYZ; no analytic overwrite.
+  var SNOW_FLOW_VS = [
+    "attribute float seed; uniform float uPx; uniform float uFall;",
+    "varying float vA;",
+    "void main() {",
+    "  vec4 mv = viewMatrix * vec4(position, 1.0);",
+    "  gl_Position = projectionMatrix * mv;",
+    "  float depth = -position.y;",
+    "  vA = smoothstep(0.0, 12.0, depth) * (1.0 - smoothstep(uFall - 12.0, uFall, depth)) * (0.35 + 0.65 * seed);",
+    "  gl_PointSize = max(1.0, 3.2 * uPx / -mv.z);",
+    "}"
+  ].join("\n");
   var SNOW_FS = [
     "uniform vec3 uCol; varying float vA;",
     "void main() { float r = length(gl_PointCoord - 0.5) * 2.0; if (r > 1.0) discard;",
@@ -1621,7 +1633,7 @@
   var API = {
     FOG_FN: FOG_FN, BEAM_FN: BEAM_FN, DEPTH_FN: DEPTH_FN, CLARITY_FN: CLARITY_FN,
     FLOOR_VS: FLOOR_VS, FLOOR_FS: FLOOR_FS, SURF_FS: SURF_FS, FOOD_VS: FOOD_VS, FOOD_FS: FOOD_FS,
-    GLOW_VS: GLOW_VS, GLOW_FS: GLOW_FS, SNOW_VS: SNOW_VS, SNOW_FS: SNOW_FS, GLASS_VS: GLASS_VS, GLASS_FS: GLASS_FS,
+    GLOW_VS: GLOW_VS, GLOW_FS: GLOW_FS, SNOW_VS: SNOW_VS, SNOW_FLOW_VS: SNOW_FLOW_VS, SNOW_FS: SNOW_FS, GLASS_VS: GLASS_VS, GLASS_FS: GLASS_FS,
     LINE_VS: LINE_VS, LINE_FS: LINE_FS, RING_VS: RING_VS, RING_FS: RING_FS,
     lines: lines, occurrences: occurrences, POSE_GLSL: POSE_GLSL, POLISH_FN: POLISH_FN,
     fishCore: fishCore, fishVs: fishVs, fishFs: fishFs, shadowVs: shadowVs,

@@ -51,7 +51,7 @@ const MUTANTS = {
   noRetry: ["if (r.timeout) wm.asked = -1;", ""],                                                                         /* a prewarm past its budget never asked again */
   planesOnce: ["if (p0 === K[0] && p5 === K[1] && p8 === K[2] && p9 === K[3]) return;", "if (K[0] === K[0]) return;"]    /* the side planes never recomputed */
 };
-const SCRIPTS = ["ocean_appearance.js", "ocean_appearance_slots.js", "ocean_shaders.js", "ocean_pose.js", "ocean_materials.js", "ocean_scene_parity.js", "ocean_scene.js"];
+const SCRIPTS = ["ocean_appearance.js", "ocean_appearance_slots.js", "ocean_shaders.js", "ocean_pose.js", "ocean_water.js", "ocean_materials.js", "ocean_scene_parity.js", "ocean_scene.js"];
 
 let fails = 0, checks = 0;
 function ok(cond, what, info) {
@@ -95,6 +95,7 @@ function snap(w) {
   const n = w.fish.length, s = { n, segs: new Float32Array(12 * n), colors: new Uint8Array(3 * n), body: new Float32Array(2 * n), ids: new Float64Array(n),
     depth: new Float32Array(n), vz: new Float32Array(n), worldEpoch: w.epoch, stats: [0, w.tick], pc: w.preds.length, preds: new Float32Array(3 * w.preds.length),
     predDepth: new Float32Array(w.preds.length), fc: 40, food: new Float32Array(80), foodDepth: new Float32Array(40), curActive: false };
+  if (w.water) s.water = w.water;
   if (w.withApp) s.app = new Float32Array(63 * n);
   w.fish.forEach((f, i) => {
     for (let k = 0; k < 6; k++) { s.segs[12 * i + 2 * k] = f.x - 6 * k * Math.cos(f.a + 0.1 * k * Math.sin(w.tick * 0.1 + i)); s.segs[12 * i + 2 * k + 1] = f.y - 6 * k * Math.sin(f.a + 0.1 * k * Math.sin(w.tick * 0.1 + i)); }
@@ -172,6 +173,7 @@ function recorder(rec, expect) {
         return new Promise((res) => { c.resolve = () => { c.done = true; c.doneFrame = rec.frameNow(); res(scene); }; });
       },
       render(scene, camera) {
+        rec.scene = scene;
         scene.updateMatrixWorld(); if (camera.parent === null) camera.updateMatrixWorld();
         const P = camera.projectionMatrix.elements, V = camera.matrixWorldInverse.elements;
         const M = new Array(16).fill(0);
@@ -267,6 +269,7 @@ async function side(web, tag, opts) {
   ctx.window = ctx; ctx.globalThis = ctx; ctx.__THREE = THREE;
   ctx.document = { addEventListener() {}, removeEventListener() {}, body: {} };   /* (ocean_appearance_slots.js registers on a page: root.document) */
   for (const f of SCRIPTS) {
+    if (f === "ocean_water.js" && !fs.existsSync(path.join(web, f))) continue;
     let src = fs.readFileSync(path.join(web, f), "utf8");
     for (const [ef, a, b] of (opts.edits || [])) {   /* planted faults in any page script: each anchor occurs exactly once */
       if (ef !== f) continue;
@@ -335,12 +338,12 @@ async function side(web, tag, opts) {
     }
     await settleAll();
   }
-  async function frame(w, sel) {
+  async function frame(w, sel, delta) {
     const f = { n: fr, draws: [], uploads: [], programs: [] };
     if (rec.callBefore) f.rings = [];
     R.begin(f);
     for (const k of Object.keys(counts)) delete counts[k];
-    scene.render(snap(w), { animT: fr * 0.016, selIdx: sel === undefined ? -1 : sel, dtSim: 0.032 });
+    scene.render(snap(w), { animT: fr * 0.016, selIdx: sel === undefined ? -1 : sel, dtSim: delta === undefined ? 0.032 : delta });
     const st = scene.polish();
     f.counts = Object.assign({}, counts);
     f.polish = [st.variant, st.hold, st.posing, st.ready, st.split, st.litDrawn, st.any, st.full, st.preds.variant, st.preds.lit, st.preds.hold];
@@ -352,6 +355,47 @@ async function side(web, tag, opts) {
   const close = (w, i) => { const f = w.fish[i]; scene.lookFrom([f.x - W / 2 + 60, -f.d + 25, f.y - HH / 2 + 60], [f.x - W / 2, -f.d, f.y - HH / 2]); };
   const closeP = (w, i) => { const p = w.preds[i]; scene.lookFrom([p.x - W / 2 + 70, -p.d + 30, p.y - HH / 2 + 70], [p.x - W / 2, -p.d, p.y - HH / 2]); };
   const out = { frames, early: rec.early, logs, bad, binds: () => checked };
+  if (opts.session === "water") {
+    const w = World(8, 0, false, 11), velocity = new Float32Array(2 * 2 * 7 * 3);
+    for (let i = 0; i < velocity.length; i += 3) velocity.set([20, -10, -8], i);
+    w.water = { abi: 1, flags: 3, cols: 2, rows: 2, layers: 7, frame: 0, generation: 0,
+      width: W, height: HH, depth: D, depths: Float32Array.from([0, 16, 32, 120, 208, 224, 240]), velocity };
+    await frame(w);
+    const lines = rec.scene.children.find(o => o.isLineSegments && o.geometry.attributes.position.count === 1800);
+    const snows = rec.scene.children.filter(o => o.isPoints && o.geometry.attributes.position.count === 900);
+    const snow = snows.find(o => o.visible);
+    const l = lines.geometry.attributes.position.array;
+    const depths = Array.from(l).filter((v,i)=>i%3===1);
+    out.water = { drawn: lines.geometry.drawRange.count === 1800,
+      submerged: depths.every(d=>d <= 0 && d >= -D), spread: Math.max(...depths) - Math.min(...depths) > D * .8,
+      up: l[1] > l[4], snowShader: snow.material.vertexShader === ctx.EvoOceanShaders.SNOW_FLOW_VS,
+      oneSnow: snows.length === 2 && snows.filter(o => o.visible).length === 1 };
+    let p = snow.geometry.attributes.position.array, before = p.slice();
+    const i = Array.from({length:900},(_,i)=>i*3).find(i=>Math.abs(p[i])<W*.4 && Math.abs(p[i+2])<HH*.4 && p[i+1]<-20 && p[i+1]>-D+20);
+    w.water.frame = w.tick; await frame(w); p = snow.geometry.attributes.position.array;
+    out.water.displacement = Math.abs(p[i]-before[i]-.64)<.0002 && Math.abs(p[i+2]-before[i+2]+.32)<.0002 && Math.abs(p[i+1]-before[i+1]-.144)<.0002;
+    before = p.slice(); w.water.frame = w.tick; await frame(w, -1, 0);
+    out.water.paused = p.every((v,i)=>v===before[i]);
+    scene.setReducedMotion(true); w.water.frame = w.tick; await frame(w);
+    out.water.reduced = p.every((v,i)=>v===before[i]) && !snow.visible;
+    scene.setReducedMotion(false); w.epoch++; w.water.frame = w.tick; await frame(w, -1, 0);
+    out.water.epoch = p.some((v,i)=>v!==before[i]);
+    before = p.slice(); w.water.generation++; w.water.frame = w.tick; await frame(w, -1, 0);
+    out.water.returned = p.some((v,i)=>v!==before[i]);
+    w.water = null; await frame(w);
+    out.water.off = lines.geometry.drawRange.count === 0 && !snow.visible && snows.filter(o => o.visible).length === 1 &&
+      snows.find(o => o.visible).material.vertexShader === ctx.EvoOceanShaders.SNOW_VS;
+    const deep = new Float32Array(velocity.length);
+    // Only the floor boundary band moves; no streak may appear in the quiet volume.
+    for (let layer = 5; layer < 7; layer++) for (let node = 0; node < 4; node++) deep[(layer * 4 + node) * 3] = 20;
+    w.water = { abi: 1, flags: 1, cols: 2, rows: 2, layers: 7, frame: w.tick, generation: 1,
+      width: W, height: HH, depth: D, depths: Float32Array.from([0, 16, 32, 120, 208, 224, 240]), velocity: deep };
+    await frame(w);
+    const deepCount = lines.geometry.drawRange.count, deepP = lines.geometry.attributes.position.array;
+    out.water.deepOnly = deepCount > 0 && deepCount < 1800 &&
+      Array.from(deepP.slice(0, deepCount * 3)).every((v, i) => i % 3 !== 1 || v < -208);
+    return out;
+  }
   if (opts.session === "policy") {
     /* the render optimization's policy API (scene.setRenderOptimization / renderOptimization): validation, refusal, the lock */
     const s0 = scene.renderOptimization();
@@ -732,6 +776,12 @@ function states(frames) {
   return v;
 }
 
+console.log("== water: actual scene positions and flow-mode snow");
+{
+  const T = await side(WEB, "water", { session: "water" });
+  for (const [name, pass] of Object.entries(T.water)) ok(pass, "water " + name);
+}
+if (argv.includes("--water-only")) process.exit(fails ? 1 : 0);
 console.log("== the session on " + WEB);
 const A = await side(WEB, "web");
 const sa = digest(A.frames);
