@@ -1,4 +1,5 @@
 #pragma once
+#include "ocean_hydro_exact_tests.hpp"
 #include "../tools/ocean_hydro_harness.hpp"
 namespace ot {
 namespace hydstep {
@@ -458,7 +459,18 @@ inline void testHydroStepNumbers() {
         t.expect(a.step(0,held,&ra)&&twin.step(0,held,&rb)&&samePhysical(a.states[0],twin.states[0])&&
             a.fish[0].foodReserves==twin.fish[0].foodReserves,"dormant mechanics/cost/load/contact twin %d",i);}
 }
+inline void testHydroExact() {
+    Test t("hydro_exact");
+    try {
+        const auto boundaries=hydroexact::checkBoundaries();
+        const auto receipts=hydroexact::checkNoReceipt();
+        const auto memo=hydroexact::checkMemo();
+        t.expect(boundaries>0 && receipts>0 && memo>0,"boundary/reference, receipt and memo differential checks");
+        t.note("boundary %zu, receipt %zu, memo %zu cases",boundaries,receipts,memo);
+    } catch(const std::exception& e) { t.expect(false,"%s",e.what()); }
+}
 inline void testHydroStepSuite() {
+    testHydroExact();
     testHydroOuterAdapter();testHydroMechanicalStep();testHydroWorldMomentum();testHydroActuators();
     testHydroMotorAccounting();testHydroGas();testHydroReserveTransactions();testHydroContact();
     testHydroLoadedBoundaries();testHydroStepRefusals();testHydroLongRun();testHydroStepNumbers();

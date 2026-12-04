@@ -1959,7 +1959,158 @@ async function round5Compatibility() {
     ok(load(cp) === 1, mode + " patch centre " + x + " accepted");
     if (fallback || x === 100000) {
       M._evo_step(1);
-      ok(Number.isFinite(JSON.parse(save()).food.x.at(-1)), mode + " patch centre " + x + " step completes with finite food");
+      const food = JSON.parse(save()).food;
+      ok(food.count > cp.food.count && food.x.at(-1) >= 0 && food.x.at(-1) < 100 &&
+         food.y.at(-1) >= 0 && food.y.at(-1) < 100,
+         mode + " patch centre " + x + " spawns new food within both world bounds");
+    }
+  }
+}
+async function reviewFixDiagnostics(module) {
+  section("13a. Malformed checkpoint diagnostics retain main's exact messages");
+  const M = module || await mkClassic();
+  const init = cfg => cstr(M, JSON.stringify(cfg), p => M._evo_init(42,100,100,1,p));
+  const save = () => M.UTF8ToString(M._evo_checkpoint());
+  const cases = [
+    ["foreign redqueen world key", {schema:"redqueen.accept.v1",world:"S1"}, "not an evo_boids checkpoint"],
+    ["foreign array world", {format:"something.else",world:[100,100,80]}, "not an evo_boids checkpoint"],
+    ["future format version", {format:"evo_boids.checkpoint",formatVersion:4,world:{w:100}}, "checkpoint format version must be 1, 2 or 3"]
+  ];
+  for (const [mode,cfg] of [["v1",{}],["v2",{predatorBrain:true,predatorCount:1}],
+                            ["v3",{weightMutationMode:"saturating"}]]) {
+    init(cfg); const cp = JSON.parse(save());
+    const dimensions = mode === "v3" ? "format 3: invalid world dimensions" : "bad world dimensions";
+    for (const world of [undefined,null,[],"S1",100]) {
+      const bad = structuredClone(cp);
+      if (world === undefined) delete bad.world; else bad.world = world;
+      cases.push([mode + " missing/nonobject world " + JSON.stringify(world),bad,
+                  mode === "v3" ? dimensions : "missing 'world'"]);
+    }
+    for (const key of ["width","height"]) for (const value of [undefined,"100",null,[],{},true,.5,-.5,1.5]) {
+      const bad = structuredClone(cp);
+      if (value === undefined) delete bad.world[key]; else bad.world[key] = value;
+      // Legacy accepts 1.5 as a dimension (truncates to 1); only format 3
+      // requires whole numbers. The other cases have no usable dimension.
+      if (value === 1.5 && mode !== "v3") continue;
+      cases.push([mode + " invalid " + key + " " + JSON.stringify(value),bad,dimensions]);
+    }
+  }
+  for (const [label,cp,message] of cases) {
+    const result = cstr(M,JSON.stringify(cp),p => M._evo_load_checkpoint(p));
+    const actual = M.UTF8ToString(M._evo_last_error());
+    ok(result === 0 && actual === "checkpoint load error: " + message,
+       label + " preserves main's refusal: " + message);
+  }
+}
+async function deltaReviewSafety(module) {
+  section("13. PR 110 delta reviews: exact wraps, every legacy guard, and diagnostics");
+  const M = module || await mkClassic();
+  const init = (cfg, width = 100, height = 100) => cstr(M, JSON.stringify(cfg), p => M._evo_init(42,width,height,1,p));
+  const save = () => M.UTF8ToString(M._evo_checkpoint());
+  const load = cp => cstr(M, JSON.stringify(cp), p => M._evo_load_checkpoint(p));
+  const error = () => M.UTF8ToString(M._evo_last_error());
+  for (const mode of ["legacy", "saturating"]) {
+    const cfg = mode === "legacy" ? {} : {weightMutationMode:mode};
+    for (const [centre, expected] of [[100000007,60],[-100000007,40]]) {
+      init({...cfg,toroidal:true,foodPatches:1,foodPatchRadius:0,targetFood:2,
+            foodSpawnBase:2,foodSpawnAmp:0,minPopulation:0});
+      const cp = JSON.parse(save()); cp.foodPatchCenters = [centre,50];
+      ok(load(cp) === 1, mode + " rounded progressing patch centre " + centre + " loads");
+      M._evo_step(1);
+      const food = JSON.parse(save()).food;
+      ok(food.count > cp.food.count && food.x.at(-1) === expected && food.y.at(-1) === 50,
+         mode + " rounded progressing patch centre " + centre + " spawns at " + expected + ",50");
+    }
+    for (const floor of [10000,10001]) {
+      init(cfg); const cp = JSON.parse(save()); cp.config.predatorMinPopulation = floor;
+      const result = load(cp);
+      ok(floor === 10000 ? result === 1 && configOf(M).predatorMinPopulation === 10000 :
+         result === 0 && error() === "predatorMinPopulation has a safe limit of 10000",
+         mode + " load-only predator floor " + floor + (floor === 10000 ? " retained without clamp" : " refused by ceiling"));
+    }
+    for (const key of ["width", "height"]) for (const value of [-100,-1,0]) {
+      ok(init(cfg, key === "width" ? value : 100, key === "height" ? value : 100) === 0 &&
+         error() === "width and height must be positive", "init " + key + "=" + value + " names dimensions");
+      init(cfg); const cp = JSON.parse(save()); cp.world[key] = value;
+      ok(load(cp) === 0 && error() === "world." + key + " must be positive",
+         mode + " load " + key + "=" + value + " names the actual field");
+    }
+    init(cfg); const cp = JSON.parse(save()); cp.config.weightMutationMode = "invalid";
+    ok(load(cp) === 0 && error() === "checkpoint load error: " +
+       (mode === "legacy" ? "config: " : "format 3: config: ") + "weightMutationMode must be legacy or saturating",
+       mode + " preflight readConfig error carries load/config prefix");
+  }
+  const counters = ["totalBirths", "totalGraceBirths", "totalSoftBirths", "totalDeaths",
+    "totalDeathsPredation", "totalDeathsStarvation", "totalDeathsAge", "totalPredatorBirths",
+    "totalPredatorDeathsStarvation", "totalPredatorDeathsAge", "totalPredatorReseeds",
+    "totalDeathsLogged", "clusterStride", "totalBirthsLogged", "reproStride"];
+  for (const brain of [false,true]) {
+    init({predatorBrain:brain,predatorCount:1,targetFood:1});
+    const cp = JSON.parse(save()), mode = brain ? "v2 brain" : "v1 scripted";
+    const scalars = [
+      ...["frame","nextId",...(brain ? ["nextPredatorId"] : [])].map(k => ["world",k,2**64]),
+      ...counters.map(k => ["counters",k,2**63]),
+      ...["creatures","predators","food"].map(g => [g,"count",2**63]),
+      ...["neuronsPerCreature","bodyLen"].map(k => ["creatures",k,2**31]),
+      ...(brain ? ["sensorSet","neuronsPerPredator"].map(k => ["predators",k,2**31]) : [])
+    ];
+    const arrays = [
+      ...["alive","generation","id","lineageId","genomeLengths","genes"].map(k => ["creatures",k]),
+      ...(brain ? ["alive","generation","id","lineageId","genomeLengths","genes","parentId","captures","sourceId","virtualBuds"] :
+        ["alive","generation"]).map(k => ["predators",k]),
+      ["food","alive"], ["signals","rle"]
+    ];
+    for (const [group,key,upper] of [...scalars,...arrays.map(([g,k]) => [g,k,2**63])]) {
+      const array = arrays.some(([g,k]) => g === group && k === key);
+      const control = structuredClone(cp);
+      if (array) {
+        if (!control[group][key]) control[group][key] = [0]; // optional brain columns
+        control[group][key][0] += .75;
+      } else control[group][key] += .75;
+      ok(load(control) === 1, mode + " " + group + "." + key + " in-range fraction accepted");
+      const integer = structuredClone(control);
+      if (array) integer[group][key][0] = Math.trunc(integer[group][key][0]);
+      else integer[group][key] = Math.trunc(integer[group][key]);
+      const fractionalBytes = save();
+      ok(load(integer) === 1 && save() === fractionalBytes,
+         mode + " " + group + "." + key + " fraction matches truncated checkpoint bytes");
+      const guardError = group + "." + key + " cannot be converted to its checkpoint integer type";
+      const withValue = value => {
+        const edited = structuredClone(integer);
+        if (array) edited[group][key][0] = value; else edited[group][key] = value;
+        return edited;
+      };
+      // Representable values on each side of the truncated-integer bounds. Some fields
+      // have tighter reader constraints (array lengths, ids, neuron counts).
+      // Pin their downstream refusal separately from the numeric guard.
+      const low = group === "world" ? 0 : -upper;
+      const belowUpper = upper - upper * Number.EPSILON / 2;
+      const belowLow = low === 0 ? -1 : low - Math.max(1, upper * Number.EPSILON);
+      const upperAccepted = group === "world" || group === "counters" ||
+        (array && (key === "alive" || key === "genes" ||
+          (group === "creatures" && key === "lineageId") ||
+          (brain && group === "predators" && ["parentId","sourceId"].includes(key))));
+      const lowAccepted = group === "counters" || (group === "world" && key === "frame") ||
+        (array && (key === "alive" || key === "genes" || (group === "creatures" && key === "lineageId")));
+      for (const [value,accepted,label] of [[belowUpper,upperAccepted,"just below upper bound"],
+                                           [low,lowAccepted,"inclusive lower bound"]]) {
+        const result = load(withValue(value)), message = error();
+        ok(accepted ? result === 1 : result === 0 && message.startsWith("checkpoint load error: ") && message !== guardError,
+           mode + " " + group + "." + key + " " + label + (accepted ? " accepted" : " reaches reader's tighter constraint"));
+      }
+      for (const [value,label] of [[upper,"exclusive upper bound"],[belowLow,"below lower bound"]]) {
+        ok(load(withValue(value)) === 0 && error() === guardError,
+           mode + " " + group + "." + key + " " + label + " refused by its own guard");
+      }
+      if (group === "world") {
+        const negativeFraction = withValue(-.75), zero = withValue(0);
+        const result = load(negativeFraction), message = error(), bytes = result ? save() : null;
+        ok(lowAccepted ? result === 1 : result === 0 && message.startsWith("checkpoint load error: "),
+           mode + " " + group + "." + key + " negative fraction truncates to lower edge");
+        const zeroResult = load(zero);
+        ok(zeroResult === result && (result ? save() === bytes : error() === message),
+           mode + " " + group + "." + key + " negative fraction matches zero exactly");
+      }
     }
   }
 }
@@ -1989,7 +2140,7 @@ async function followupCi() {
                    reviewTweakFlag, reviewAuthoritativeRevert, reviewNestedFence, reviewWorkerFatal, reviewNoSilentClamps,
                    reviewTurboStartThrows, reviewFirstDraw, reviewSeedKept,
                    reviewStaleAfterRefusal, reviewResetWords, reviewBootFence, reviewFallbackTrap, reviewRefusedOnTheWay,
-                   reviewP3Round6, followupBurst, followupReadDebt, followupSpeedWords, followupBoot3d, followupMissingAssets, followupLimits, followupRawNumbers, followupInitBoundary, followupCi, round5Compatibility]) await run(t.name, t);
+                   reviewP3Round6, followupBurst, followupReadDebt, followupSpeedWords, followupBoot3d, followupMissingAssets, followupLimits, followupRawNumbers, followupInitBoundary, followupCi, round5Compatibility, reviewFixDiagnostics, deltaReviewSafety]) await run(t.name, t);
   ok(escaped.length === 0, "nothing escaped to node in the whole run (no unhandled rejection, no uncaught exception)", escaped.slice(0, 3));
   for (const w of workers) w.terminate();
   console.log((fails ? "FAILED " + fails + " of " : "all ") + checks + " checks" + (fails ? "" : " passed"));
