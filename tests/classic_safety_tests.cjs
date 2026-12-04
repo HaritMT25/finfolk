@@ -1853,7 +1853,85 @@ async function round5Compatibility() {
     ok(load(cp) === 1, mode + " patch centre " + x + " accepted");
     if (fallback || x === 100000) {
       M._evo_step(1);
-      ok(Number.isFinite(JSON.parse(save()).food.x.at(-1)), mode + " patch centre " + x + " step completes with finite food");
+      const food = JSON.parse(save()).food;
+      ok(food.count > cp.food.count && food.x.at(-1) >= 0 && food.x.at(-1) < 100 &&
+         food.y.at(-1) >= 0 && food.y.at(-1) < 100,
+         mode + " patch centre " + x + " spawns new food within both world bounds");
+    }
+  }
+}
+async function deltaReviewSafety(module) {
+  section("13. PR 110 delta reviews: exact wraps, every legacy guard, and diagnostics");
+  const M = module || await mkClassic();
+  const init = (cfg, width = 100, height = 100) => cstr(M, JSON.stringify(cfg), p => M._evo_init(42,width,height,1,p));
+  const save = () => M.UTF8ToString(M._evo_checkpoint());
+  const load = cp => cstr(M, JSON.stringify(cp), p => M._evo_load_checkpoint(p));
+  const error = () => M.UTF8ToString(M._evo_last_error());
+  for (const mode of ["legacy", "saturating"]) {
+    const cfg = mode === "legacy" ? {} : {weightMutationMode:mode};
+    for (const [centre, expected] of [[100000007,60],[-100000007,40]]) {
+      init({...cfg,toroidal:true,foodPatches:1,foodPatchRadius:0,targetFood:2,
+            foodSpawnBase:2,foodSpawnAmp:0,minPopulation:0});
+      const cp = JSON.parse(save()); cp.foodPatchCenters = [centre,50];
+      ok(load(cp) === 1, mode + " rounded progressing patch centre " + centre + " loads");
+      M._evo_step(1);
+      const food = JSON.parse(save()).food;
+      ok(food.count > cp.food.count && food.x.at(-1) === expected && food.y.at(-1) === 50,
+         mode + " rounded progressing patch centre " + centre + " spawns at " + expected + ",50");
+    }
+    for (const floor of [10000,10001]) {
+      init(cfg); const cp = JSON.parse(save()); cp.config.predatorMinPopulation = floor;
+      const result = load(cp);
+      ok(floor === 10000 ? result === 1 && configOf(M).predatorMinPopulation === 10000 :
+         result === 0 && error() === "predatorMinPopulation has a safe limit of 10000",
+         mode + " load-only predator floor " + floor + (floor === 10000 ? " retained without clamp" : " refused by ceiling"));
+    }
+    for (const key of ["width", "height"]) for (const value of [-100,-1,0]) {
+      ok(init(cfg, key === "width" ? value : 100, key === "height" ? value : 100) === 0 &&
+         error() === "width and height must be positive", "init " + key + "=" + value + " names dimensions");
+      init(cfg); const cp = JSON.parse(save()); cp.world[key] = value;
+      ok(load(cp) === 0 && error() === "width and height must be positive",
+         mode + " load " + key + "=" + value + " names dimensions");
+    }
+    init(cfg); const cp = JSON.parse(save()); cp.config.weightMutationMode = "invalid";
+    ok(load(cp) === 0 && error() === "checkpoint load error: " +
+       (mode === "legacy" ? "config: " : "format 3: config: ") + "weightMutationMode must be legacy or saturating",
+       mode + " preflight readConfig error carries load/config prefix");
+  }
+  const counters = ["totalBirths", "totalGraceBirths", "totalSoftBirths", "totalDeaths",
+    "totalDeathsPredation", "totalDeathsStarvation", "totalDeathsAge", "totalPredatorBirths",
+    "totalPredatorDeathsStarvation", "totalPredatorDeathsAge", "totalPredatorReseeds",
+    "totalDeathsLogged", "clusterStride", "totalBirthsLogged", "reproStride"];
+  for (const brain of [false,true]) {
+    init({predatorBrain:brain,predatorCount:1,targetFood:1});
+    const cp = JSON.parse(save()), mode = brain ? "v2 brain" : "v1 scripted";
+    const scalars = [
+      ...["frame","nextId",...(brain ? ["nextPredatorId"] : [])].map(k => ["world",k,2**64]),
+      ...counters.map(k => ["counters",k,2**63]),
+      ...["creatures","predators","food"].map(g => [g,"count",2**63]),
+      ...["neuronsPerCreature","bodyLen"].map(k => ["creatures",k,2**31]),
+      ...(brain ? ["sensorSet","neuronsPerPredator"].map(k => ["predators",k,2**31]) : [])
+    ];
+    const arrays = [
+      ...["alive","generation","id","lineageId","genomeLengths","genes"].map(k => ["creatures",k]),
+      ...(brain ? ["alive","generation","id","lineageId","genomeLengths","genes","parentId","captures","sourceId","virtualBuds"] :
+        ["alive","generation"]).map(k => ["predators",k]),
+      ["food","alive"], ["signals","rle"]
+    ];
+    for (const [group,key,upper] of [...scalars,...arrays.map(([g,k]) => [g,k,2**63])]) {
+      const array = arrays.some(([g,k]) => g === group && k === key);
+      const control = structuredClone(cp);
+      if (array) {
+        if (!control[group][key]) control[group][key] = [0]; // optional brain columns
+        control[group][key][0] += .75;
+      } else control[group][key] += .75;
+      ok(load(control) === 1, mode + " " + group + "." + key + " in-range fraction accepted");
+      const bad = structuredClone(control);
+      if (array) bad[group][key][0] = upper; else bad[group][key] = upper;
+      // The exclusive power-of-two upper bound is the first out-of-range
+      // integer; unlike 1e300 this protects the actual conversion boundary.
+      ok(load(bad) === 0 && error() === group + "." + key + " cannot be converted to its checkpoint integer type",
+         mode + " " + group + "." + key + " exclusive upper bound refused by its own guard");
     }
   }
 }
@@ -1877,7 +1955,7 @@ async function followupCi() {
                    reviewTweakFlag, reviewAuthoritativeRevert, reviewNestedFence, reviewWorkerFatal, reviewNoSilentClamps,
                    reviewTurboStartThrows, reviewFirstDraw, reviewSeedKept,
                    reviewStaleAfterRefusal, reviewResetWords, reviewBootFence, reviewFallbackTrap, reviewRefusedOnTheWay,
-                   reviewP3Round6, followupBurst, followupReadDebt, followupSpeedWords, followupBoot3d, followupMissingAssets, followupLimits, followupRawNumbers, followupInitBoundary, followupCi, round5Compatibility]) await run(t.name, t);
+                   reviewP3Round6, followupBurst, followupReadDebt, followupSpeedWords, followupBoot3d, followupMissingAssets, followupLimits, followupRawNumbers, followupInitBoundary, followupCi, round5Compatibility, deltaReviewSafety]) await run(t.name, t);
   ok(escaped.length === 0, "nothing escaped to node in the whole run (no unhandled rejection, no uncaught exception)", escaped.slice(0, 3));
   for (const w of workers) w.terminate();
   console.log((fails ? "FAILED " + fails + " of " : "all ") + checks + " checks" + (fails ? "" : " passed"));

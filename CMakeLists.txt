@@ -153,6 +153,10 @@ add_executable(core_tests tests/core_tests.cpp)
 target_link_libraries(core_tests PRIVATE evo_core)
 add_test(NAME core_tests COMMAND core_tests)
 
+add_executable(classic_wrap_tests tests/classic_wrap_tests.cpp)
+target_link_libraries(classic_wrap_tests PRIVATE evo_core)
+add_test(NAME classic_wrap_tests COMMAND classic_wrap_tests)
+
 add_executable(weight_policy_frontend tests/weight_policy_frontend.cpp)
 target_link_libraries(weight_policy_frontend PRIVATE evo_core)
 add_test(NAME weight_policy_frontend COMMAND weight_policy_frontend)
