@@ -314,9 +314,9 @@ inline bool resolveBoundaries(const Coefficients& c,const Support& support,const
     detail::BoundaryExtrema extrema;
     const bool cached=finite(v3(next.com))&&std::isfinite(cfg.width)&&std::isfinite(cfg.height)&&
         std::isfinite(cfg.depth)&&extrema.init(support,L,next);
-    // COM addition is monotone; each face reads just one coordinate. Strict,
-    // ordered extrema retain the first signed-zero tie. Evaluate the original
-    // COM addition/face expression at each new COM, never translate old gaps.
+    // COM addition is monotone; each face reads just one coordinate. A +/-0 tie
+    // changes only a zero gap's sign, which no output observes, so tie order is
+    // free. Re-evaluate the original face expression at each new COM; never translate old gaps.
     auto gapAt=[&](int face) {
         return cached?extrema.gap(cfg,next,face):minimumGap(support,L,cfg,next,face);
     };

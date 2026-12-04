@@ -1,10 +1,17 @@
 #pragma once
 // Differential checks against the pre-optimization boundary implementation at
 // 18e1006d3eb03adb5912a2e9e4a2a7da6b868600. Keep this scalar reference independent.
-#define EVO_HYDRO_TEST_HULL_BOUND
+// The hull-bound probe must be visible to every hydro_contact.hpp inclusion in
+// the translation unit, so the TU defines it first (or passes -D); defining it
+// here would depend on this header being the first hydro include.
+#ifndef EVO_HYDRO_TEST_HULL_BOUND
+#error "define EVO_HYDRO_TEST_HULL_BOUND before the first include of the translation unit"
+#endif
 #include "../tools/ocean_hydro_harness.hpp"
+#include <algorithm>
 #include <limits>
 #include <cstring>
+#include <memory>
 #include <type_traits>
 namespace hydroexact {
 using namespace hydro;
@@ -233,8 +240,263 @@ inline bool receiptUnchangedExceptFailure(const StepReceipt& a,const StepReceipt
     const auto offset=offsetof(StepReceipt,failure);
     return std::memcmp(x,y,offset)==0&&std::memcmp(x+offset+sizeof(a.failure),y+offset+sizeof(a.failure),sizeof(a)-offset-sizeof(a.failure))==0;
 }
+
+// Independent step oracle: base 18e1006's step loop and every function PR #115
+// changed on its path (load, inverse, reserve, contact, boundaries): the code
+// is verbatim apart from reference* names and dropped comments. It shares only laws PR #115 left
+// untouched (evalLoad, invS3, validState, planning, motor, damping, solve, rails,
+// integration). Neither the memo nor the receipt specialization can reach it,
+// so head's receipt-on and receipt-off paths are both compared against base.
+// A deliberate law change must update these copies with the frozen fixtures.
+inline bool referenceLoadAt(const Coefficients& c, float tankDepth, const HydroState& s, float energy, Loaded& out) {
+    if (!(tankDepth > 0) || !std::isfinite(tankDepth) || !validState(s) ||
+        !(energy >= 0 && energy <= c.energyCapacity) || !std::isfinite(energy) ||
+        !(s.fatigue <= c.fatigueCapacity)) return false;
+    const float p = pressure(std::clamp(-s.com[1],0.0f,tankDepth),tankDepth);
+    const float gmax = pressure(tankDepth,tankDepth)*c.gasCapacity;
+    if (!(s.gasContent >= 0 && s.gasContent <= gmax) || !std::isfinite(gmax)) return false;
+    Loaded next;
+    if(!evalLoad(c,std::min(c.gasCapacity,s.gasContent/p),fuelMass(energy),next)) return false;
+    out=next;
+    return true;
+}
+inline bool referenceMaterialOmega(const Loaded& L, const HydroState& s, V3& out) {
+    S3 inv;
+    if(!invS3(L.inertia,inv)) return false;
+    const V3 w = mulS3(inv,unrotate(poseOf(s),v3(s.LWorld)));
+    if(!finite(w)) return false;
+    out=w; return true;
+}
+inline bool referenceIncomingVelocity(const Loaded& L,const HydroState& state,V3 waterWorld,V6& z) {
+    V3 omega;
+    if(!referenceMaterialOmega(L,state,omega)) return false;
+    const V3 u=unrotate(poseOf(state),sub(v3(state.vGround),waterWorld));
+    z={{u.x,u.y,u.z,omega.x,omega.y,omega.z}};
+    return finite(z);
+}
+inline bool referenceComovingParcel(const Coefficients& c, const Loaded& L, const HydroState& s, float energy, Parcel& p) {
+    V3 omega;
+    if(!referenceMaterialOmega(L,s,omega)) return false;
+    const Q4 q=poseOf(s);
+    const V3 r=rotate(q,sub(L.hullCentroid,L.com));
+    S3 covariance{};
+    for(int i=0;i<6;++i) covariance.m[i]=c.hullCovariance[i];
+    p.energy=energy;
+    p.pointWorld=add(v3(s.com),r);
+    p.velocityWorld=add(v3(s.vGround),cross(rotate(q,omega),r));
+    p.spinPerMassWorld=rotate(q,mulS3(inertiaOf(stretchS3(covariance,L.k)),omega));
+    return finite(p);
+}
+inline bool referenceChangeReserve(const Coefficients& c, float tankDepth, HydroState& state,
+                          float& foodReserves, float requestedDelta, const Parcel* incoming, ReserveReceipt& receipt) {
+    Loaded L;
+    if(!std::isfinite(requestedDelta)||!referenceLoadAt(c,tankDepth,state,foodReserves,L)) return false;
+    const float sum=foodReserves+requestedDelta;
+    if(!std::isfinite(sum)) return false;
+    const float target=std::clamp(sum,0.0f,c.energyCapacity);
+    ReserveReceipt r{};
+    r.accepted=std::max(0.0f,target-foodReserves);
+    r.spent=std::max(0.0f,foodReserves-target);
+    r.waste=std::max(0.0f,requestedDelta-r.accepted);
+    r.unpaid=std::max(0.0f,-requestedDelta-r.spent);
+    Parcel p{};
+    if(requestedDelta > 0) {
+        if(!incoming || !finite(*incoming)) return false;
+        p=*incoming;
+    } else if(!referenceComovingParcel(c,L,state,r.spent,p)) return false;
+    if(requestedDelta < 0) r.removed=p;
+    HydroState next=state;
+    const float dm=fuelMass(target)-fuelMass(foodReserves);
+    const float newMass=c.leanMass+fuelMass(target);
+    if(!(newMass>0)||!std::isfinite(newMass)) return false;
+    if(dm!=0) {
+        const V3 oldCom=v3(state.com), oldVelocity=v3(state.vGround);
+        const V3 offset=sub(p.pointWorld,oldCom);
+        const float fraction=dm/newMass;
+        const V3 newCom=add(oldCom,mul(offset,fraction));
+        const V3 newVelocity=add(oldVelocity,mul(sub(p.velocityWorld,oldVelocity),fraction));
+        const V3 spinAndOrbital=add(p.spinPerMassWorld,cross(offset,sub(p.velocityWorld,newVelocity)));
+        put(next.com,newCom); put(next.vGround,newVelocity);
+        put(next.LWorld,add(v3(state.LWorld),mul(spinAndOrbital,dm)));
+    }
+    Loaded refreshed;
+    if(!referenceLoadAt(c,tankDepth,next,target,refreshed)) return false;
+    state=next; foodReserves=target; receipt=r;
+    return true;
+}
+inline bool referencePredictContact(const Coefficients& c,const Support& support,const Loaded& L,
+    const BoundaryConfig& cfg,const HydroState& s,V3 waterBody,V6& velocity,ContactReceipt& receipt) {
+    ContactReceipt r;
+    const Q4 q=poseOf(s); const V3 com=v3(s.com);
+    const V3 u{velocity.v[0],velocity.v[1],velocity.v[2]}, omega{velocity.v[3],velocity.v[4],velocity.v[5]};
+    const V3 ground=add(u,waterBody);
+    const float radius=supportRadius(support,L);
+    const float travel=kSubDt*(std::sqrt(norm2(ground))+radius*std::sqrt(norm2(omega)));
+    if(!std::isfinite(radius)||!std::isfinite(travel)) return false;
+    const float slop=calibration::kContactSlopPerSize*c.size;
+    for(int face=cfg.toroidal ? 4 : 0;face<6;++face) {
+        if(faceGap(cfg,face,com)>radius+travel+slop) continue;
+        float predicted[kSupportVertices],gaps[kSupportVertices];
+        V3 levers[kSupportVertices],positions[kSupportVertices];
+        const V3 n=faceNormal(face);
+        float minimum=INFINITY; int first=0;
+        for(int id=0;id<kSupportVertices;++id) {
+            const V3 lever=sub(supportVertex(support,id,L.k),L.com);
+            const V3 rw=rotate(q,lever);
+            const V3 p=add(com,rw);
+            const V3 v=rotate(q,add(ground,cross(omega,lever)));
+            const float gap=faceGap(cfg,face,p);
+            const float pg=gap+kSubDt*dot(n,v);
+            if(!std::isfinite(pg)) return false;
+            levers[id]=lever; positions[id]=rw; gaps[id]=gap; predicted[id]=pg;
+            if(pg<minimum) { minimum=pg; first=id; }
+        }
+        if(minimum>slop) continue;
+        int chosen[4]={first,0,0,0},count=1;
+        while(count<4) {
+            float best=-1; int bestId=-1;
+            for(int id=0;id<kSupportVertices;++id) {
+                if(predicted[id]>minimum+slop) continue;
+                bool used=false; float distance=INFINITY;
+                for(int j=0;j<count;++j) {
+                    if(chosen[j]==id) used=true;
+                    const V3 d=sub(positions[id],positions[chosen[j]]);
+                    const V3 tangent=sub(d,mul(n,dot(n,d)));
+                    distance=std::min(distance,norm2(tangent));
+                }
+                if(!used && distance>best) { best=distance; bestId=id; }
+            }
+            if(bestId<0) break;
+            chosen[count++]=bestId;
+        }
+        std::sort(chosen,chosen+count);
+        for(int j=0;j<count;++j) {
+            ContactPoint& p=r.points[r.count++];
+            p.face=face; p.vertex=chosen[j]; p.lever=levers[p.vertex];
+            p.gap=gaps[p.vertex]; p.predicted=predicted[p.vertex];
+        }
+    }
+    if(r.count==0) {receipt=r; return true;}
+    ContactFactor factor;
+    if(!factor.init(L.Meff,c.halfLength)) return false;
+    for(int j=0;j<r.count;++j) {
+        ContactPoint& p=r.points[j];
+        const V3 dirs[]={faceNormal(p.face),faceTangent(p.face,0),faceTangent(p.face,1)};
+        for(int i=0;i<3;++i) {
+            p.w[i]=wrench(unrotate(q,dirs[i]),p.lever);
+            if(!factor.solve(p.w[i],p.response[i])) return false;
+        }
+        for(int a=0;a<3;++a) for(int b=0;b<3;++b) {
+            p.effective[a][b]=dot6(p.w[a],p.response[b]);
+            if(!std::isfinite(p.effective[a][b])) return false;
+        }
+        const float det=p.effective[1][1]*p.effective[2][2]-p.effective[1][2]*p.effective[2][1];
+        if(!(p.effective[0][0]>0 && p.effective[1][1]>0 && det>0) || !std::isfinite(det)) return false;
+    }
+    V6 next=velocity;
+    for(int sweep=0;sweep<4;++sweep) {
+        for(int j=0;j<r.count;++j) {
+            ContactPoint& p=r.points[j];
+            V6 groundVelocity=next;
+            groundVelocity.v[0]+=waterBody.x; groundVelocity.v[1]+=waterBody.y; groundVelocity.v[2]+=waterBody.z;
+            const float vn=dot6(p.w[0],groundVelocity);
+            const float target=-std::max(p.gap,0.0f)/kSubDt;
+            const float jn=std::max(0.0f,p.normalImpulse+(target-vn)/p.effective[0][0]);
+            add6(next,p.response[0],jn-p.normalImpulse); p.normalImpulse=jn;
+            groundVelocity=next;
+            groundVelocity.v[0]+=waterBody.x; groundVelocity.v[1]+=waterBody.y; groundVelocity.v[2]+=waterBody.z;
+            const float v1=dot6(p.w[1],groundVelocity),v2=dot6(p.w[2],groundVelocity);
+            const float a=p.effective[1][1],b=p.effective[1][2],d=p.effective[2][2];
+            const float det=a*d-b*p.effective[2][1];
+            float jt1=p.tangentImpulse[0]+(-d*v1+b*v2)/det;
+            float jt2=p.tangentImpulse[1]+(p.effective[2][1]*v1-a*v2)/det;
+            const float norm=std::sqrt(jt1*jt1+jt2*jt2);
+            if(norm>calibration::kStaticFriction*jn) {
+                const float slip=std::sqrt(v1*v1+v2*v2);
+                const float magnitude=calibration::kDynamicFriction*jn;
+                if(slip>0) {jt1=-magnitude*v1/slip; jt2=-magnitude*v2/slip;}
+                else if(norm>0) {jt1=jt1*(magnitude/norm); jt2=jt2*(magnitude/norm);}
+            }
+            add6(next,p.response[1],jt1-p.tangentImpulse[0]);
+            add6(next,p.response[2],jt2-p.tangentImpulse[1]);
+            p.tangentImpulse[0]=jt1; p.tangentImpulse[1]=jt2;
+            if(!finite(next)) return false;
+        }
+        ++r.sweeps;
+    }
+    velocity=next; receipt=r; return true;
+}
+template<class BeforeSubstep>
+inline bool referenceStep(const Coefficients& c,const Support& support,const StepConfig& cfg,
+    const HeldOuter& held,float bodyBuoy,std::size_t genomeLength,HydroState& state,float& foodReserves,
+    StepReceipt* receipt,const V6& external,BeforeSubstep beforeSubstep) {
+    HydroState s=state; float energy=foodReserves; StepReceipt out;
+    auto refuse=[&](StepStage stage) {
+        state.status|=kStatusFailure;
+        if(receipt) receipt->failure=stage;
+        return false;
+    };
+    if(!validConfig(cfg)||!finite(held.waterWorld)||!finite(external)||
+        !(held.requests.speed>=cfg.minRequestedSpeed&&held.requests.speed<=cfg.maxRequestedSpeed)||
+        !(std::abs(held.requests.yaw)<=1&&std::abs(held.requests.dive)<=1&&std::abs(held.requests.forwardBias)<=1)||
+        !(bodyBuoy>=0&&bodyBuoy<=1)) return refuse(kStepInput);
+    for(int substep=0;substep<2;++substep) {
+        SubstepReceipt& r=out.substep[substep];
+        if(!beforeSubstep(substep,s,energy)) return refuse(kStepReserve);
+        Loaded L;
+        if(!referenceLoadAt(c,cfg.depth,s,energy,L)||!referenceIncomingVelocity(L,s,held.waterWorld,r.incoming)) return refuse(kStepLoad);
+        s.status=kStatusCompiled; s.requestedSpeed=held.requests.speed;
+        r.basal=kSubDt*c.basalPower;
+        r.maintenance=kSubDt*maintenancePower(c,energy);
+        r.gene=kSubDt*(cfg.geneCost*float(genomeLength));
+        const float demand=kSubDt*(c.basalPower+maintenancePower(c,energy)+cfg.geneCost*float(genomeLength));
+        if(!(demand>=0)||!std::isfinite(demand)) return refuse(kStepInput);
+        const float reserved=std::min(energy,demand);
+        r.unpaidBasal=demand-reserved;
+        if(!planActuators(c,L,s,cfg,held.requests,bodyBuoy,r.incoming,r.plan)) return refuse(kStepPlan);
+        if(!limitMotor(c,energy-reserved,s.fatigue,r.plan.requestPower,references().workConversion,r.motor)) return refuse(kStepMotor);
+        V6 active=activeWrench(r.plan,r.motor.lambda);
+        for(int i=0;i<6;++i) active.v[i]=active.v[i]+external.v[i];
+        r.external=external;
+        S6 D=passiveDamping(L,c.halfLength,r.incoming);
+        addTo(D,inducedDamping(c,L,r.incoming,r.plan,r.motor.lambda));
+        addTo(D,brakeDamping(c,r.incoming,r.plan));
+        if(!solveMechanics(c,L,s,r.incoming,D,active,r.outgoing)) return refuse(kStepSolve);
+        bool railed=false;
+        if(!railVelocity(L,cfg.maxAngularSpeed,r.outgoing,railed)) return refuse(kStepSolve);
+        const V3 waterBody=unrotate(poseOf(s),held.waterWorld);
+        if(!referencePredictContact(c,support,L,boundaries(cfg),s,waterBody,r.outgoing,r.contact)) return refuse(kStepContact);
+        applyVelocityChange(s,L,r.incoming,r.outgoing);
+        r.externalWork=kSubDt*dot6(external,r.outgoing);
+        put(s.com,add(v3(s.com),mul(v3(s.vGround),kSubDt)));
+        bool poseOK=false;
+        const Q4 q=integrate(poseOf(s),{r.outgoing.v[3],r.outgoing.v[4],r.outgoing.v[5]},kSubDt,&poseOK);
+        if(!poseOK) return refuse(kStepPose);
+        s.quat[0]=q.w; s.quat[1]=q.x; s.quat[2]=q.y; s.quat[3]=q.z;
+        s.gasContent=s.gasContent+kSubDt*r.motor.lambda*r.plan.gasRate;
+        s.tailDrive=r.plan.nextTailDrive; s.tailYaw=r.plan.nextTailYaw; s.fatigue=r.motor.nextFatigue;
+        if(!referenceChangeReserve(c,cfg.depth,s,energy,-(reserved+r.motor.fuel),nullptr,r.reserve)) return refuse(kStepReserve);
+        Loaded refreshed; V6 before{},after{};
+        if(!referenceLoadAt(c,cfg.depth,s,energy,refreshed)||!referenceIncomingVelocity(refreshed,s,held.waterWorld,before)) return refuse(kStepLoad);
+        after=before;
+        if(!railVelocity(refreshed,cfg.maxAngularSpeed,after,railed)) return refuse(kStepSolve);
+        applyVelocityChange(s,refreshed,before,after);
+        if(!referenceResolveBoundaries(c,support,refreshed,boundaries(cfg),s,r.penetration)) return refuse(kStepBoundary);
+        if(r.contact.count) s.status|=kStatusContact;
+        if(railed) s.status|=kStatusRailed;
+        if(!validState(s)) return refuse(kStepBoundary);
+        r.state=s; r.energy=energy; ++out.completed;
+    }
+    state=s; foodReserves=energy; if(receipt) *receipt=out;
+    return true;
+}
+inline bool acceptAll(int,HydroState&,float&) { return true; }
 inline std::size_t checkNoReceipt() {
     std::size_t cases=0;
+    // Receipts live on the heap: the oracle already nests base's receipt-on
+    // frames, and the Wasm unit build runs on the default 64 KiB stack.
+    auto receipt=std::make_unique<StepReceipt>(),expected=std::make_unique<StepReceipt>();
+    auto original=std::make_unique<StepReceipt>();
     for(const char* body:{"neutral","manoeuvrer","cruiser","noBladder","noFins"}) for(int scenario=0;scenario<4;++scenario) {
         hydroharness::Columns h;require(h.add(hydroharness::body(body),5),"receipt setup");
         auto state=h.states[0];auto cfg=h.config;cfg.toroidal=scenario<2;
@@ -242,30 +504,32 @@ inline std::size_t checkNoReceipt() {
         if(scenario==3)put(state.com,{1920,-0.0f,1080});
         float energy=5;
         for(int i=0;i<384;++i) {
-            auto recorded=state,unrecorded=state;float a=energy,b=energy;StepReceipt receipt;
+            auto recorded=state,unrecorded=state,referenced=state;float a=energy,b=energy,e=energy;
+            receipt=std::make_unique<StepReceipt>();expected=std::make_unique<StepReceipt>();  // fresh receipts on the heap: GCC 13 ICEs (gimple_add_tmp_var) on a StepReceipt{} temporary here
             HeldOuter held;held.requests={float(i%150),float(i%11-5)*.2f,float(i%7-3)*.25f,float(i%3-1)*.25f};
             if(scenario==1)held.waterWorld={5,-1,2};
             const V6 external={{0,float(i%3-1),0,0,0,0}};
-            const bool before=stepHydroWithExternal(h.coefficients[0],h.supports[0],cfg,held,.5f,17,recorded,a,&receipt,external);
+            const bool before=stepHydroWithExternal(h.coefficients[0],h.supports[0],cfg,held,.5f,17,recorded,a,receipt.get(),external);
             const bool after=stepHydroWithExternal(h.coefficients[0],h.supports[0],cfg,held,.5f,17,unrecorded,b,nullptr,external);
+            const bool oracle=referenceStep(h.coefficients[0],h.supports[0],cfg,held,.5f,17,referenced,e,expected.get(),external,acceptAll);
             require(before==after&&sameBits(recorded,unrecorded)&&sameBits(a,b),"receipt state "+std::to_string(cases));
+            require(oracle==before&&sameBits(referenced,recorded)&&sameBits(e,a),"reference step state "+std::to_string(cases));
+            require(sameBits(*receipt,*expected),"reference step receipt "+std::to_string(cases));
             ++cases;if(!before)break;state=recorded;energy=a;
         }
         for(int failAt:{0,1,2}) {
-            auto ca=h.coefficients[0],cb=ca;auto a=h.states[0],b=a;
-            float ea=5,eb=5;int copies=0;CountingSource sa(copies,ca,failAt),sb(copies,cb,failAt);
-            StepReceipt receipt=sentinel<StepReceipt>();const auto originalReceipt=receipt;
-            const bool before=stepHydroWithSource(ca,h.supports[0],h.config,{},.5f,0,a,ea,&receipt,{},sa);
-            // A memo-free step loop is the oracle, including its receipt bytes.
-            StepReceipt uncached=originalReceipt;auto referenceSource=sb;
-            const bool reference=stepHydroImpl<true,false>(cb,h.supports[0],h.config,{},.5f,0,b,eb,&uncached,{},referenceSource);
-            auto cc=h.coefficients[0];auto sc=h.states[0];float ec=5;int ignoredCopies=0;
-            CountingSource source(ignoredCopies,cc,failAt);
-            const bool after=stepHydroWithSource(cc,h.supports[0],h.config,{},.5f,0,sc,ec,nullptr,{},source);
-            require(reference==before&&sameBits(receipt,uncached)&&sameBits(sc,b)&&sameBits(ec,eb)&&sameBits(cc,cb),"source uncached step and receipt");
-            require(before==after&&sameBits(a,b)&&sameBits(ea,eb)&&sameBits(ca,cb),"source equality");
-            require(copies==2,"source is copied once per public call");
-            if(!before)require(receiptUnchangedExceptFailure(receipt,originalReceipt)&&receipt.failure==kStepReserve,"source refusal stage/publication");
+            // Separate counters: each public call copies its source exactly once.
+            int onCopies=0,offCopies=0,referenceCopies=0;
+            auto ca=h.coefficients[0],cb=ca,cr=ca;auto a=h.states[0],b=a,r=a;float ea=5,eb=5,er=5;
+            CountingSource sa(onCopies,ca,failAt),sb(offCopies,cb,failAt),sr(referenceCopies,cr,failAt);
+            *receipt=sentinel<StepReceipt>();*original=*receipt;*expected=*receipt;
+            const bool before=stepHydroWithSource(ca,h.supports[0],h.config,{},.5f,0,a,ea,receipt.get(),{},sa);
+            const bool after=stepHydroWithSource(cb,h.supports[0],h.config,{},.5f,0,b,eb,nullptr,{},sb);
+            const bool oracle=referenceStep(cr,h.supports[0],h.config,{},.5f,0,r,er,expected.get(),{},sr);
+            require(oracle==before&&sameBits(a,r)&&sameBits(ea,er)&&sameBits(ca,cr)&&sameBits(*receipt,*expected),"source receipt-on step and receipt vs reference");
+            require(oracle==after&&sameBits(b,r)&&sameBits(eb,er)&&sameBits(cb,cr),"source receipt-off (memo) step vs reference");
+            require(onCopies==1&&offCopies==1&&referenceCopies==1,"source is copied once per public call");
+            if(!before)require(receiptUnchangedExceptFailure(*receipt,*original)&&receipt->failure==kStepReserve,"source refusal stage/publication");
             ++cases;
         }
         for(int fault=0;fault<18;++fault) {
@@ -281,11 +545,14 @@ inline std::size_t checkNoReceipt() {
             if(fault==13)c.innerMass=INFINITY;if(fault==14)config.width=.001f;
             if(fault==15)c.tailTau=NAN;if(fault==16)support.ringX[2]=NAN;
             if(fault==17)held.requests.yaw=NAN;
-            b=a;eb=ea;StepReceipt receipt=sentinel<StepReceipt>();const auto originalReceipt=receipt;
-            const bool before=stepHydro(c,support,config,held,.5f,17,a,ea,&receipt);
+            b=a;eb=ea;auto r=a;float er=ea;
+            *receipt=sentinel<StepReceipt>();*original=*receipt;*expected=*receipt;
+            const bool before=stepHydro(c,support,config,held,.5f,17,a,ea,receipt.get());
             const bool after=stepHydro(c,support,config,held,.5f,17,b,eb,nullptr);
+            const bool oracle=referenceStep(c,support,config,held,.5f,17,r,er,expected.get(),V6{},acceptAll);
             require(before==after&&sameBits(a,b)&&sameBits(ea,eb),"receipt refusal "+std::to_string(fault));++cases;
-            if(!before)require(receiptUnchangedExceptFailure(receipt,originalReceipt),"failed step publishes only failure");
+            require(oracle==before&&sameBits(a,r)&&sameBits(ea,er)&&sameBits(*receipt,*expected),"reference refusal "+std::to_string(fault));
+            if(!before)require(receiptUnchangedExceptFailure(*receipt,*original),"failed step publishes only failure");
         }
     }
     hydroharness::Columns h;require(h.add(hydroharness::body("neutral"),5),"contact atomic setup");
@@ -294,9 +561,9 @@ inline std::size_t checkNoReceipt() {
     ContactReceipt selected;V6 velocity{};
     require(predictContact(h.coefficients[0],h.supports[0],load,{1920,1080,240,false},state,{},velocity,selected)&&selected.count>0,"contact selects manifold");
     load.Meff={}; // selection is unchanged, then factorization fails.
-    auto receipt=sentinel<ContactReceipt>();const auto saved=receipt;
+    auto contact=sentinel<ContactReceipt>();const auto saved=contact;
     velocity={{1,2,3,4,5,6}};const auto incoming=velocity;
-    require(!predictContact(h.coefficients[0],h.supports[0],load,{1920,1080,240,false},state,{},velocity,receipt)&&sameBits(receipt,saved)&&sameBits(velocity,incoming),"contact failure publishes nothing");++cases;
+    require(!predictContact(h.coefficients[0],h.supports[0],load,{1920,1080,240,false},state,{},velocity,contact)&&sameBits(contact,saved)&&sameBits(velocity,incoming),"contact failure publishes nothing");++cases;
     return cases;
 }
 inline std::size_t checkMemo() {
@@ -363,6 +630,27 @@ inline std::size_t checkMemo() {
         }
         S3 singular{};S3 a{{1,2,3,4,5,6}},b=a;
         require(!invS3(singular,a)&&!memo.inverse(singular,b)&&sameBits(a,b),"memo refuses failed inverse");++cases;
+        // Failures are never cached: StepMemo is public, so pin it directly. Each
+        // failing input is repeated against a memo primed with a success; every
+        // repeat must refuse again, then the primed input must still match.
+        for(float gas:{-1.0f,float(INFINITY),float(NAN)}) {
+            StepMemo fresh;Loaded prime,expect;require(fresh.load(c,0,0,prime),"failure cache prime");
+            for(int repeat=0;repeat<3;++repeat) {
+                Loaded x,y;x.mass=y.mass=float(repeat+7);
+                const bool ex=evalLoad(c,gas,0,x),ey=fresh.load(c,gas,0,y);
+                require(!ex&&!ey&&sameBits(x,y),"memo load failure never cached, repeat "+std::to_string(repeat));++cases;
+            }
+            Loaded again;require(evalLoad(c,0,0,expect)&&fresh.load(c,0,0,again)&&sameBits(expect,again),"memo load success survives failures");++cases;
+        }
+        {
+            StepMemo fresh;S3 prime;require(fresh.inverse(initial.inertia,prime),"inverse failure prime");
+            for(int repeat=0;repeat<3;++repeat) {
+                S3 x{{1,2,3,4,5,float(repeat)}},y=x;
+                const bool ex=invS3(singular,x),ey=fresh.inverse(singular,y);
+                require(!ex&&!ey&&sameBits(x,y),"memo inverse failure never cached, repeat "+std::to_string(repeat));++cases;
+            }
+            S3 expect,again;require(invS3(initial.inertia,expect)&&fresh.inverse(initial.inertia,again)&&sameBits(expect,again),"memo inverse success survives failures");++cases;
+        }
     }
     return cases;
 }

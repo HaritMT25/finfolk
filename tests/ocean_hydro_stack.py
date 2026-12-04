@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Compare all optimized hydro stack paths with an explicit immutable base tree.
 
-Usage: nice -n 19 python3 tests/ocean_hydro_stack.py --base BASE --out OUTPUT
+Usage: nice -n 19 python3 tests/ocean_hydro_stack.py --base BASE --out OUTPUT [--native-allowance BYTES]
+
+PR-local evidence for PR #115 (base 18e1006), run by hand; not a CI gate. It needs
+an explicit base tree plus Binaryen, and it requires head output == base output on
+every path, so a deliberate mechanics law change stops it by design.
 Requires x86-64 GCC, Emscripten, Binaryen and Node. Standard gate arithmetic and
 optimization flags; no stack-size override. Sequential builds. Never edits BASE.
 
@@ -12,8 +16,11 @@ from the recorded low water. Code/results must match the uninstrumented binary.
 Wasm: instrument a COPY of the optimized binary at every stack-pointer write,
 using a global low water (no extra frames). Require <=65536 bytes and exact output.
 Both targets compare the callback marker separately from whole-path peaks.
-Wasm must not grow on any path. Native may grow by at most 256 bytes per
-path; any growth requires frame/disassembly explanation in the gate report.
+Wasm must not grow on any path. Native must not grow either unless the run
+passes --native-allowance BYTES explicitly (PR #115's coordinator allowed 256);
+any growth is printed with its size and needs a frame explanation in the report.
+Sanity: the Wasm stack global must be written throughout the module, and every
+path must measure a plausible stack (a wrong global would read 0 on both sides).
 """
 from pathlib import Path
 import argparse
@@ -25,6 +32,14 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 FLAGS = ['-O3', '-std=c++20', '-ffp-contract=off', '-DEVO_WORLD_OCEAN']
+# Every measured path holds at least a Loaded, a plan and a contact workspace;
+# the smallest observed peak is ~12 KB. Callback paths (modes 3-7) hold a step
+# receipt at the marker. A misdetected stack pointer would read ~0.
+MIN_PEAK = 8192
+MIN_CALLBACK = 8192
+MIN_STACK_WRITES = 16
+CALLBACK_PATHS = {'beforeSubstep', 'source_callback', 'substantial_callback', 'early_refusal',
+                  'substantial_early_refusal'}
 PATHS = [('step', 'assay', ['--fixture']), ('calibration', 'assay', ['--calibration-fixture']),
          ('birth', 'birth', [])] + [
              (f'receipt_mode{m}_boundary{b}', 'paths', [str(m), str(b)])
@@ -73,6 +88,9 @@ def wasm_instrument(source, dest, bin_dir):
             f' (global $hydro_top i32 (i32.const {top}))\n (export "probe_base" (global $hydro_top))\n')
     text = text[:match.start()] + decl + text[match.start():]
     positions = [m.start() for m in re.finditer(re.escape('(global.set '+sp)+r'\s', text)]
+    # The stack pointer is lowered/restored by many functions; a misdetected
+    # mutable global (e.g. a new emsdk layout) would be written rarely or never.
+    assert len(positions) >= MIN_STACK_WRITES, ('stack global not plausible', sp, len(positions))
     for start in reversed(positions):
         depth = 0
         for end in range(start, len(text)):
@@ -104,7 +122,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--native-allowance', type=int, default=0,
+                        help='bytes of native head-over-base growth tolerated per path (default 0: strict)')
     args = parser.parse_args()
+    assert args.native_allowance >= 0
+    print(f'native allowance {args.native_allowance} B; Wasm allowance 0 B', flush=True)
     out = args.out.resolve()
     out.mkdir() # Never overwrite evidence.
     rows = []
@@ -148,6 +170,9 @@ def main():
                     match = re.search(rb'^PEAK_STACK,(\d+),(\d+)$', stderr, re.M)
                     assert match, (label, 'missing stack measurement', stderr)
                     peak, callback = map(int, match.groups())
+                    assert peak >= MIN_PEAK, (label, 'implausible stack peak: stack pointer misdetected?', peak)
+                    if path in CALLBACK_PATHS:
+                        assert callback >= MIN_CALLBACK, (label, 'implausible callback depth', callback)
                     if target == 'wasm':
                         assert peak <= 65536, (label, 'default stack overflow', peak)
                     if kind != 'paths':
@@ -160,10 +185,11 @@ def main():
                     if variant == 'head':
                         base = next(x for x in rows if x['target']==target and x['variant']=='base' and x['path']==path)
                         assert stdout == (out/f'{target}_base_{path}.stdout').read_bytes(), (label, 'base output changed')
-                        allowance = 256 if target == 'native' else 0
+                        allowance = args.native_allowance if target == 'native' else 0
                         assert peak <= base['peak'] + allowance and callback <= base['callback'] + allowance, (label, 'stack ceiling exceeded', base, row)
                         if peak > base['peak'] or callback > base['callback']:
-                            print('NATIVE_GROWTH_REQUIRES_FRAME_EXPLANATION,' + label, flush=True)
+                            print(f'NATIVE_GROWTH_REQUIRES_FRAME_EXPLANATION,{label},peak+{peak-base["peak"]},'
+                                  f'callback+{callback-base["callback"]}', flush=True)
     print('ocean_hydro_stack: PASS', flush=True)
 
 
