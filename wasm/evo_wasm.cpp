@@ -223,10 +223,10 @@ bool resourceConfig(const jsonm::Value& root, bool loading = false) {
     }
     return true;
 }
-bool resourceGeometry(int width, int height, float perception) {
+bool resourceGeometry(int width, int height, float perception, bool requirePositive = true) {
     // These dimensions are refused by init and deserialize too. Name the
     // dimensions here instead of reporting their derived grid-cell count.
-    if (width <= 0 || height <= 0) {
+    if (requirePositive && (width <= 0 || height <= 0)) {
         g_error = "width and height must be positive";
         return false;
     }
@@ -1090,6 +1090,14 @@ EVO_EXPORT int evo_load_checkpoint(const char* json) {
                 const auto* v = geometry->find(key);
                 if (v && (!rawInteger(key, *v) ||
                           (v->type == jsonm::Value::Type::Number && !resourceValue(key, (int)v->num, 4096)))) return 0;
+                // Absent/non-numeric dimensions belong to the reader's format
+                // checks. Leave fractional dimensions there too: format 3
+                // reports them as invalid rather than silently truncating.
+                if (v && v->type == jsonm::Value::Type::Number &&
+                    v->num == std::trunc(v->num) && v->num <= 0) {
+                    g_error = std::string("world.") + key + " must be positive";
+                    return 0;
+                }
             }
         }
         SimConfig cfg;
@@ -1099,7 +1107,7 @@ EVO_EXPORT int evo_load_checkpoint(const char* json) {
             g_error = std::string("checkpoint load error: ") + (v3 ? "format 3: config: " : "config: ") + err;
             return 0;
         }
-        if (geometry && !resourceGeometry(geometry->intOr("width", 0), geometry->intOr("height", 0), cfg.perceptionRadius)) return 0;
+        if (geometry && !resourceGeometry(geometry->intOr("width", 0), geometry->intOr("height", 0), cfg.perceptionRadius, false)) return 0;
         if (!checkpointNumbers(root)) return 0;
     }
     World* w = new World();
