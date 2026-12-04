@@ -168,18 +168,39 @@ add_test(NAME checkpoint_v3_validation COMMAND checkpoint_v3_validation)
 # classic_checkpoint_numbers — Classic's integer preflight over format 1 and 2
 # checkpoints (wasm/evo_wasm.cpp). Built with AddressSanitizer where the compiler
 # has it: the preflight once read its key lists after their lifetime
-# (stack-use-after-scope), which a plain build may survive by luck.
+# (stack-use-after-scope), which a plain build may survive by luck. Not when the
+# build's flags already name a sanitizer: thread, memory etc. do not combine with
+# address, and an address build covers the test as it is. The probe compiles and
+# links with this build's flags and libraries, and runs at every configure, so
+# an answer cached for other flags or another compiler is never reused.
 add_executable(classic_checkpoint_numbers tests/classic_checkpoint_numbers.cpp)
 target_link_libraries(classic_checkpoint_numbers PRIVATE evo_core)
-include(CheckCXXSourceCompiles)
-set(CMAKE_REQUIRED_FLAGS -fsanitize=address)
-set(CMAKE_REQUIRED_LINK_OPTIONS -fsanitize=address)
-check_cxx_source_compiles("int main() { return 0; }" EVO_HAVE_ASAN)
-unset(CMAKE_REQUIRED_FLAGS)
-unset(CMAKE_REQUIRED_LINK_OPTIONS)
-if(EVO_HAVE_ASAN)
-    target_compile_options(classic_checkpoint_numbers PRIVATE -fsanitize=address -fno-omit-frame-pointer)
-    target_link_options(classic_checkpoint_numbers PRIVATE -fsanitize=address)
+string(TOUPPER "${CMAKE_BUILD_TYPE}" EVO_BUILD_TYPE_UC)
+set(EVO_TEST_ASAN OFF)
+if("${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${EVO_BUILD_TYPE_UC}} ${CMAKE_EXE_LINKER_FLAGS}" MATCHES "-fsanitize=")
+    message(STATUS "classic_checkpoint_numbers: the build's own -fsanitize flags, no added AddressSanitizer")
+else()
+    include(CheckCXXSourceCompiles)
+    include(CMakePushCheckState)
+    cmake_push_check_state(RESET)
+    list(JOIN EVO_FAST_FLAGS " " EVO_FAST_FLAGS_STR)
+    set(CMAKE_REQUIRED_FLAGS "${EVO_FAST_FLAGS_STR} -fsanitize=address -fno-omit-frame-pointer")
+    set(CMAKE_REQUIRED_LINK_OPTIONS ${EVO_FAST_FLAGS} -fsanitize=address)
+    if(OpenMP_CXX_FOUND)
+        list(APPEND CMAKE_REQUIRED_LIBRARIES OpenMP::OpenMP_CXX)
+    endif()
+    if(EVO_POOL_THREADS)
+        list(APPEND CMAKE_REQUIRED_LIBRARIES Threads::Threads)
+    endif()
+    unset(EVO_HAVE_ASAN CACHE)
+    check_cxx_source_compiles("int main() { return 0; }" EVO_HAVE_ASAN)
+    cmake_pop_check_state()
+    if(EVO_HAVE_ASAN)
+        set(EVO_TEST_ASAN ON)
+        target_compile_options(classic_checkpoint_numbers PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+        target_link_options(classic_checkpoint_numbers PRIVATE -fsanitize=address)
+    endif()
+    message(STATUS "classic_checkpoint_numbers: AddressSanitizer ${EVO_TEST_ASAN}")
 endif()
 add_test(NAME classic_checkpoint_numbers COMMAND classic_checkpoint_numbers)
 
