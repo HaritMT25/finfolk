@@ -505,7 +505,7 @@ inline std::size_t checkNoReceipt() {
         float energy=5;
         for(int i=0;i<384;++i) {
             auto recorded=state,unrecorded=state,referenced=state;float a=energy,b=energy,e=energy;
-            *receipt=StepReceipt{};*expected=StepReceipt{};
+            receipt=std::make_unique<StepReceipt>();expected=std::make_unique<StepReceipt>();  // fresh receipts on the heap: GCC 13 ICEs (gimple_add_tmp_var) on a StepReceipt{} temporary here
             HeldOuter held;held.requests={float(i%150),float(i%11-5)*.2f,float(i%7-3)*.25f,float(i%3-1)*.25f};
             if(scenario==1)held.waterWorld={5,-1,2};
             const V6 external={{0,float(i%3-1),0,0,0,0}};
