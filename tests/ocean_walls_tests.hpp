@@ -88,7 +88,7 @@ void testWallsConfig() {
     }
     // Walls + toroidal: refused at every entry point; a refused oc_init keeps the world and the rng.
     {
-        const char* bad = R"({"walls":true,"toroidal":true})";
+        const char* bad = R"({"genomeVersion":1,"walls":true,"toroidal":true})";
         SimConfig sc = legacyFixtureConfig();
         OceanConfig oc;
         std::string err;

@@ -34,8 +34,10 @@ for ocean in (False,True):
 mut=out/'mutant_src'
 shutil.copytree(root/'src',mut,dirs_exist_ok=True)
 p=mut/'core/checkpoint_io.hpp';s=p.read_text();needle='if (!finiteSaveState(world, refusal))';assert s.count(needle)==1;p.write_text(s.replace(needle,'if (false)'))
-cmd=build('classic_no_scan','tests/genome_v2_overflow.cpp',include=mut)
-r=subprocess.run(cmd,cwd=root,capture_output=True)
-(out/'mutant.out').write_bytes(r.stdout+r.stderr)
-assert r.returncode==5, ('scan mutant survived or failed outside assertion',r.returncode)
+for wasm in (False, True):
+    label='classic_no_scan'+('_wasm' if wasm else '_native')
+    cmd=build(label,'tests/genome_v2_overflow.cpp',wasm,include=mut)
+    r=subprocess.run(cmd,cwd=root,capture_output=True)
+    (out/(label+'.out')).write_bytes(r.stdout+r.stderr)
+    assert r.returncode==5, ('scan mutant survived or failed outside assertion',label,r.returncode)
 print('PASS: twelve fixtures native == Wasm; Ocean native == Wasm; removing scan caught')

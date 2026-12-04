@@ -30,6 +30,7 @@ def build(name, tree, wasm=False):
 base = build('main', main)
 head = build('head', root)
 wasm = build('head_wasm', root, True)
+main_wasm = build('main_wasm', main, True)
 fixtures = root / 'tests/fixtures'
 for format in (1, 2, 3):
     data = subprocess.check_output(base + [str(format)])
@@ -39,7 +40,7 @@ for format in (1, 2, 3):
     else:
         fixture.write_bytes(data)
     expected = subprocess.check_output(base, input=data)
-    for label, command in [('native', head), ('wasm', wasm)]:
+    for label, command in [('native', head), ('wasm', wasm), ('main_wasm', main_wasm)]:
         actual = subprocess.check_output(command, input=data)
         (out / (str(format) + '.' + label + '.json')).write_bytes(actual)
         assert expected == actual, 'STOP: legacy continuation differs: ' + str(format) + '/' + label
@@ -57,11 +58,13 @@ assert text.count(needle) == 1
 text = text.replace(needle, '')
 text = text.replace('    if (filePolicy) applyLegacyGenomePolicy(c);', '')
 p.write_text(text)
-command = build('mutant_engine', mutant)
-caught = subprocess.run(command, input=(fixtures / 'genome_v1_format1.json').read_bytes(), capture_output=True)
-assert caught.returncode != 0 or caught.stdout != (out / '1.main.json').read_bytes(), 'FAIL legacy mutant escaped'
-(out / 'mutant.out').write_bytes(caught.stdout)
-(out / 'mutant.err').write_bytes(caught.stderr)
+for wasm_mutant in (False, True):
+    label = 'mutant_wasm' if wasm_mutant else 'mutant_engine'
+    command = build(label, mutant, wasm_mutant)
+    caught = subprocess.run(command, input=(fixtures / 'genome_v1_format1.json').read_bytes(), capture_output=True)
+    assert caught.returncode != 0 or caught.stdout != (out / '1.main.json').read_bytes(), 'FAIL legacy mutant escaped: ' + label
+    (out / (label + '.out')).write_bytes(caught.stdout)
+    (out / (label + '.err')).write_bytes(caught.stderr)
 print('PASS formats 1/2/3: main == head native == head Wasm after 50 steps; reader mutant caught')
 
 # Also assert the actual no-file native CLI and no-file Wasm module defaults.

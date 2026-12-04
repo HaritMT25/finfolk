@@ -1976,23 +1976,28 @@ async function reviewFixDiagnostics(module) {
     ["foreign array world", {format:"something.else",world:[100,100,80]}, "not an evo_boids checkpoint"],
     ["future format version", {format:"evo_boids.checkpoint",formatVersion:4,world:{w:100}}, "checkpoint format version must be 1, 2 or 3"]
   ];
-  for (const [mode,cfg] of [["v1",{}],["v2",{predatorBrain:true,predatorCount:1}],
-                            ["v3",{weightMutationMode:"saturating"}]]) {
+  for (const [mode,cfg] of [["v1",V1],["v2",{...V1,predatorBrain:true,predatorCount:1}],
+                            ["v3",{...V1,weightMutationMode:"saturating"}],
+                            ["v3 genome v2",{...V1,genomeVersion:2,brainEvalVersion:2,biasGenes:true,weightMutationMode:"saturating"}]]) {
     init(cfg); const cp = JSON.parse(save());
-    const dimensions = mode === "v3" ? "format 3: invalid world dimensions" : "bad world dimensions";
+    const strict = cp.formatVersion === 3;
+    const dimensions = strict ? "format 3: invalid world dimensions" : "bad world dimensions";
     for (const world of [undefined,null,[],"S1",100]) {
       const bad = structuredClone(cp);
       if (world === undefined) delete bad.world; else bad.world = world;
       cases.push([mode + " missing/nonobject world " + JSON.stringify(world),bad,
-                  mode === "v3" ? dimensions : "missing 'world'"]);
+                  strict ? dimensions : "missing 'world'"]);
     }
     for (const key of ["width","height"]) for (const value of [undefined,"100",null,[],{},true,.5,-.5,1.5]) {
       const bad = structuredClone(cp);
       if (value === undefined) delete bad.world[key]; else bad.world[key] = value;
       // Legacy accepts 1.5 as a dimension (truncates to 1); only format 3
       // requires whole numbers. The other cases have no usable dimension.
-      if (value === 1.5 && mode !== "v3") continue;
-      cases.push([mode + " invalid " + key + " " + JSON.stringify(value),bad,dimensions]);
+      if (value === 1.5 && !strict) continue;
+      // Round 8's authorized format-3 refusal names both field and value.
+      const message = strict && typeof value === "number" && !Number.isInteger(value)
+        ? key + " = " + value + ": must be a whole number" : dimensions;
+      cases.push([mode + " invalid " + key + " " + JSON.stringify(value),bad,message]);
     }
   }
   for (const [label,cp,message] of cases) {
@@ -2009,8 +2014,10 @@ async function deltaReviewSafety(module) {
   const save = () => M.UTF8ToString(M._evo_checkpoint());
   const load = cp => cstr(M, JSON.stringify(cp), p => M._evo_load_checkpoint(p));
   const error = () => M.UTF8ToString(M._evo_last_error());
-  for (const mode of ["legacy", "saturating"]) {
-    const cfg = mode === "legacy" ? {} : {weightMutationMode:mode};
+  for (const mode of ["legacy", "saturating", "genome v2"]) {
+    const cfg = mode === "genome v2"
+      ? {...V1,genomeVersion:2,brainEvalVersion:2,biasGenes:true,weightMutationMode:"saturating"}
+      : {...V1,weightMutationMode:mode};
     for (const [centre, expected] of [[100000007,60],[-100000007,40]]) {
       init({...cfg,toroidal:true,foodPatches:1,foodPatchRadius:0,targetFood:2,
             foodSpawnBase:2,foodSpawnAmp:0,minPopulation:0});

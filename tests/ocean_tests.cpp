@@ -3847,7 +3847,7 @@ void testShimInts() {
     }
     {   // the probe's builder too (tools/ocean_probe.cpp: the same clamp, then the radius check)
         OceanWorld pw = legacyFixtureWorld<OceanWorld>();
-        const std::string perr = probeInitWorld(pw, 1307, 1920, 1080, 240.0, 50, false, R"({"perceptionRadius":-1e400})");
+        const std::string perr = probeInitWorld(pw, 1307, 1920, 1080, 240.0, 50, false, R"({"genomeVersion":1,"perceptionRadius":-1e400})");
         refusedNew += t.expect(perr.find("perceptionRadius") != std::string::npos, "the probe took perceptionRadius -1e400 (%s)",
                                perr.c_str());
     }
@@ -4644,10 +4644,10 @@ void testProbe() {
     Test t("probe");
     struct C { const char* cfg; bool e1; float radius; };
     const C cs[] = {
-        {R"({"perceptionRadius":0})", false, 1.0f},
-        {R"({"perceptionRadius":0.25,"interactRadius":0,"pickupRadius":0})", false, 1.0f},
-        {"{}", false, 100.0f},                                   // applyOceanDefaults
-        {R"({"perceptionRadius":0})", true, 1.0f},                  // --e1: the preset first
+        {R"({"genomeVersion":1,"perceptionRadius":0})", false, 1.0f},
+        {R"({"genomeVersion":1,"perceptionRadius":0.25,"interactRadius":0,"pickupRadius":0})", false, 1.0f},
+        {R"({"genomeVersion":1})", false, 100.0f},                 // applyOceanDefaults
+        {R"({"genomeVersion":1,"perceptionRadius":0})", true, 1.0f}, // --e1: the preset first
     };
     for (const C& c : cs) {
         OceanWorld pw = legacyFixtureWorld<OceanWorld>();
