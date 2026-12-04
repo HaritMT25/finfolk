@@ -83,9 +83,9 @@ inline float filterTail(float previous,float request,float tau) {
 inline V3 loadedLever(const float* p,const float* basis,const Loaded& L) {
     return sub(add(v3(p),mul(v3(basis),L.k-1.0f)),L.com);
 }
-inline bool incomingVelocity(const Loaded& L,const HydroState& state,V3 waterWorld,V6& z) {
+inline bool incomingVelocity(const Loaded& L,const HydroState& state,V3 waterWorld,V6& z,StepMemo* memo=nullptr) {
     V3 omega;
-    if(!materialOmega(L,state,omega)) return false;
+    if(!materialOmega(L,state,omega,memo)) return false;
     const V3 u=unrotate(poseOf(state),sub(v3(state.vGround),waterWorld));
     z={{u.x,u.y,u.z,omega.x,omega.y,omega.z}};
     return finite(z);
@@ -228,13 +228,32 @@ struct SubstepReceipt {
     V6 incoming{},outgoing{},external{}; float externalWork=0,penetration=0;
 };
 struct StepReceipt { SubstepReceipt substep[2]{}; int completed=0; StepStage failure=kStepOK; };
+namespace detail {
+struct NoStepMemo {};
+struct StepWork {
+    ActuatorPlan plan{};
+    MotorReceipt motor{};
+    ReserveReceipt reserve{};
+    V6 incoming{},outgoing{};
+    int contact=0;
+    float penetration=0;
+};
+} // namespace detail
 // The extra wrench is harness-only, body frame, explicitly metered. The public
 // internal step signature below always passes zero. No runtime model selector.
-template<class BeforeSubstep>
-inline bool stepHydroWithSource(const Coefficients& c,const Support& support,const StepConfig& cfg,
+template<bool RecordReceipt,bool UseMemo=!RecordReceipt,class BeforeSubstep>
+inline bool stepHydroImpl(const Coefficients& c,const Support& support,const StepConfig& cfg,
     const HeldOuter& held,float bodyBuoy,std::size_t genomeLength,HydroState& state,float& foodReserves,
-    StepReceipt* receipt,const V6& external,BeforeSubstep beforeSubstep) {
-    HydroState s=state; float energy=foodReserves; StepReceipt out;
+    StepReceipt* receipt,const V6& external,BeforeSubstep& beforeSubstep) {
+    HydroState s=state; float energy=foodReserves;
+    std::conditional_t<RecordReceipt,StepReceipt,detail::StepWork> out;
+    // Receipt-on callbacks must not carry a memo frame before contact runs.
+    // Measured by hand (tests/ocean_hydro_stack.py vs 18e1006); not a CI gate.
+    std::conditional_t<UseMemo,StepMemo,detail::NoStepMemo> memoStorage;
+    StepMemo* memo=[&]() -> StepMemo* {
+        if constexpr(UseMemo) return &memoStorage;
+        else return nullptr;
+    }();
     auto refuse=[&](StepStage stage) {
         state.status|=kStatusFailure;
         if(receipt) receipt->failure=stage;
@@ -245,23 +264,29 @@ inline bool stepHydroWithSource(const Coefficients& c,const Support& support,con
         !(std::abs(held.requests.yaw)<=1&&std::abs(held.requests.dive)<=1&&std::abs(held.requests.forwardBias)<=1)||
         !(bodyBuoy>=0&&bodyBuoy<=1)) return refuse(kStepInput);
     for(int substep=0;substep<2;++substep) {
-        SubstepReceipt& r=out.substep[substep];
+        auto& r=[&]() -> auto& {
+            if constexpr(RecordReceipt) return out.substep[substep];
+            else return out;
+        }();
         if(!beforeSubstep(substep,s,energy)) return refuse(kStepReserve);
         Loaded L;
-        if(!loadAt(c,cfg.depth,s,energy,L)||!incomingVelocity(L,s,held.waterWorld,r.incoming)) return refuse(kStepLoad);
+        if(!loadAt(c,cfg.depth,s,energy,L,memo)||!incomingVelocity(L,s,held.waterWorld,r.incoming,memo)) return refuse(kStepLoad);
         s.status=kStatusCompiled; s.requestedSpeed=held.requests.speed;
-        r.basal=kSubDt*c.basalPower;
-        r.maintenance=kSubDt*maintenancePower(c,energy);
-        r.gene=kSubDt*(cfg.geneCost*float(genomeLength));
-        const float demand=kSubDt*(c.basalPower+maintenancePower(c,energy)+cfg.geneCost*float(genomeLength));
+        if constexpr(RecordReceipt) r.basal=kSubDt*c.basalPower;
+        const float maintenance=maintenancePower(c,energy);
+        if constexpr(RecordReceipt) {
+            r.maintenance=kSubDt*maintenance;
+            r.gene=kSubDt*(cfg.geneCost*float(genomeLength));
+        }
+        const float demand=kSubDt*(c.basalPower+maintenance+cfg.geneCost*float(genomeLength));
         if(!(demand>=0)||!std::isfinite(demand)) return refuse(kStepInput);
         const float reserved=std::min(energy,demand);
-        r.unpaidBasal=demand-reserved;
+        if constexpr(RecordReceipt) r.unpaidBasal=demand-reserved;
         if(!planActuators(c,L,s,cfg,held.requests,bodyBuoy,r.incoming,r.plan)) return refuse(kStepPlan);
         if(!limitMotor(c,energy-reserved,s.fatigue,r.plan.requestPower,references().workConversion,r.motor)) return refuse(kStepMotor);
         V6 active=activeWrench(r.plan,r.motor.lambda);
         for(int i=0;i<6;++i) active.v[i]=active.v[i]+external.v[i];
-        r.external=external;
+        if constexpr(RecordReceipt) r.external=external;
         S6 D=passiveDamping(L,c.halfLength,r.incoming);
         addTo(D,inducedDamping(c,L,r.incoming,r.plan,r.motor.lambda));
         addTo(D,brakeDamping(c,r.incoming,r.plan));
@@ -269,11 +294,16 @@ inline bool stepHydroWithSource(const Coefficients& c,const Support& support,con
         bool railed=false;
         if(!railVelocity(L,cfg.maxAngularSpeed,r.outgoing,railed)) return refuse(kStepSolve);
         const V3 waterBody=unrotate(poseOf(s),held.waterWorld);
-        if(!predictContact(c,support,L,boundaries(cfg),s,waterBody,r.outgoing,r.contact)) return refuse(kStepContact);
+        if constexpr(RecordReceipt) {
+            // r.contact belongs to our unpublished, zero-initialized receipt.
+            if(!detail::predictContactWork<true>(c,support,L,boundaries(cfg),s,waterBody,r.outgoing,r.contact)) return refuse(kStepContact);
+        } else {
+            if(!predictContact(c,support,L,boundaries(cfg),s,waterBody,r.outgoing,r.contact)) return refuse(kStepContact);
+        }
         // Contact can also change angular speed. Keep the rail explicit after
         // the refreshed load below; no fuel refund for either projection.
         applyVelocityChange(s,L,r.incoming,r.outgoing);
-        r.externalWork=kSubDt*dot6(external,r.outgoing);
+        if constexpr(RecordReceipt) r.externalWork=kSubDt*dot6(external,r.outgoing);
         put(s.com,add(v3(s.com),mul(v3(s.vGround),kSubDt)));
         bool poseOK=false;
         const Q4 q=integrate(poseOf(s),{r.outgoing.v[3],r.outgoing.v[4],r.outgoing.v[5]},kSubDt,&poseOK);
@@ -281,20 +311,29 @@ inline bool stepHydroWithSource(const Coefficients& c,const Support& support,con
         s.quat[0]=q.w; s.quat[1]=q.x; s.quat[2]=q.y; s.quat[3]=q.z;
         s.gasContent=s.gasContent+kSubDt*r.motor.lambda*r.plan.gasRate;
         s.tailDrive=r.plan.nextTailDrive; s.tailYaw=r.plan.nextTailYaw; s.fatigue=r.motor.nextFatigue;
-        if(!changeReserve(c,cfg.depth,s,energy,-(reserved+r.motor.fuel),nullptr,r.reserve)) return refuse(kStepReserve);
+        if(!changeReserve(c,cfg.depth,s,energy,-(reserved+r.motor.fuel),nullptr,r.reserve,memo)) return refuse(kStepReserve);
         Loaded refreshed; V6 before{},after{};
-        if(!loadAt(c,cfg.depth,s,energy,refreshed)||!incomingVelocity(refreshed,s,held.waterWorld,before)) return refuse(kStepLoad);
+        if(!loadAt(c,cfg.depth,s,energy,refreshed,memo)||!incomingVelocity(refreshed,s,held.waterWorld,before,memo)) return refuse(kStepLoad);
         after=before;
         if(!railVelocity(refreshed,cfg.maxAngularSpeed,after,railed)) return refuse(kStepSolve);
         applyVelocityChange(s,refreshed,before,after);
         if(!resolveBoundaries(c,support,refreshed,boundaries(cfg),s,r.penetration)) return refuse(kStepBoundary);
-        if(r.contact.count) s.status|=kStatusContact;
+        if(detail::contactCount(r.contact)) s.status|=kStatusContact;
         if(railed) s.status|=kStatusRailed;
-        if(!validState(s)) return refuse(kStepBoundary);
-        r.state=s; r.energy=energy; ++out.completed;
+        // resolveBoundaries checked every state field; only allowed status bits
+        // have been ORed in since that check. Keep all earlier refusal stages.
+        if constexpr(RecordReceipt) { r.state=s; r.energy=energy; ++out.completed; }
     }
-    state=s; foodReserves=energy; if(receipt) *receipt=out;
+    state=s; foodReserves=energy;
+    if constexpr(RecordReceipt) *receipt=out;
     return true;
+}
+template<class BeforeSubstep>
+inline bool stepHydroWithSource(const Coefficients& c,const Support& support,const StepConfig& cfg,
+    const HeldOuter& held,float bodyBuoy,std::size_t genomeLength,HydroState& state,float& foodReserves,
+    StepReceipt* receipt,const V6& external,BeforeSubstep beforeSubstep) {
+    if(receipt) return stepHydroImpl<true>(c,support,cfg,held,bodyBuoy,genomeLength,state,foodReserves,receipt,external,beforeSubstep);
+    return stepHydroImpl<false>(c,support,cfg,held,bodyBuoy,genomeLength,state,foodReserves,nullptr,external,beforeSubstep);
 }
 inline bool stepHydroWithExternal(const Coefficients& c,const Support& support,const StepConfig& cfg,
     const HeldOuter& held,float bodyBuoy,std::size_t genomeLength,HydroState& state,float& foodReserves,

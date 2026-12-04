@@ -153,6 +153,10 @@ add_executable(core_tests tests/core_tests.cpp)
 target_link_libraries(core_tests PRIVATE evo_core)
 add_test(NAME core_tests COMMAND core_tests)
 
+add_executable(classic_wrap_tests tests/classic_wrap_tests.cpp)
+target_link_libraries(classic_wrap_tests PRIVATE evo_core)
+add_test(NAME classic_wrap_tests COMMAND classic_wrap_tests)
+
 add_executable(weight_policy_frontend tests/weight_policy_frontend.cpp)
 target_link_libraries(weight_policy_frontend PRIVATE evo_core)
 add_test(NAME weight_policy_frontend COMMAND weight_policy_frontend)
@@ -160,6 +164,61 @@ add_test(NAME weight_policy_frontend COMMAND weight_policy_frontend)
 add_executable(checkpoint_v3_validation tests/checkpoint_v3_validation.cpp)
 target_link_libraries(checkpoint_v3_validation PRIVATE evo_core)
 add_test(NAME checkpoint_v3_validation COMMAND checkpoint_v3_validation)
+
+# classic_checkpoint_numbers — Classic's integer preflight over format 1 and 2
+# checkpoints (wasm/evo_wasm.cpp). Built with AddressSanitizer where the compiler
+# has it: the preflight once read its key lists after their lifetime
+# (stack-use-after-scope), which a plain build may survive by luck. Not when the
+# build's flags already name a sanitizer: thread, memory etc. do not combine with
+# address, and an address build covers the test as it is. The probe compiles and
+# links with the active configuration's flags and libraries, and runs at every
+# configure, so an answer cached for other flags or another compiler is never
+# reused. Multi-config builds keep the test unsanitized: one probe cannot
+# establish support for every configuration the target may be built with.
+add_executable(classic_checkpoint_numbers tests/classic_checkpoint_numbers.cpp)
+target_link_libraries(classic_checkpoint_numbers PRIVATE evo_core)
+string(TOUPPER "${CMAKE_BUILD_TYPE}" EVO_BUILD_TYPE_UC)
+get_property(EVO_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+set(EVO_TEST_ASAN OFF)
+if(EVO_MULTI_CONFIG)
+    message(STATUS "classic_checkpoint_numbers: multi-config generator; no per-config ASan probe, keeping test unsanitized")
+elseif("${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${EVO_BUILD_TYPE_UC}} ${CMAKE_EXE_LINKER_FLAGS} ${CMAKE_EXE_LINKER_FLAGS_${EVO_BUILD_TYPE_UC}}" MATCHES "-fsanitize=")
+    message(STATUS "classic_checkpoint_numbers: the build's own -fsanitize flags, no added AddressSanitizer")
+else()
+    include(CheckCXXSourceCompiles)
+    include(CMakePushCheckState)
+    function(evo_check_classic_asan)
+        cmake_push_check_state(RESET)
+        # Function scope preserves the caller's try_compile settings. Selecting
+        # the target's configuration also selects CMAKE_CXX_FLAGS_<CONFIG>.
+        set(CMAKE_TRY_COMPILE_CONFIGURATION "${CMAKE_BUILD_TYPE}")
+        set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)
+        # try_compile forwards global linker flags, but not per-config ones.
+        string(APPEND CMAKE_EXE_LINKER_FLAGS " ${CMAKE_EXE_LINKER_FLAGS_${EVO_BUILD_TYPE_UC}}")
+        list(JOIN EVO_FAST_FLAGS " " EVO_FAST_FLAGS_STR)
+        set(CMAKE_REQUIRED_FLAGS "${EVO_FAST_FLAGS_STR} -fsanitize=address -fno-omit-frame-pointer")
+        set(CMAKE_REQUIRED_LINK_OPTIONS ${EVO_FAST_FLAGS} -fsanitize=address)
+        if(OpenMP_CXX_FOUND)
+            list(APPEND CMAKE_REQUIRED_LIBRARIES OpenMP::OpenMP_CXX)
+        endif()
+        if(EVO_POOL_THREADS)
+            list(APPEND CMAKE_REQUIRED_LIBRARIES Threads::Threads)
+        endif()
+        unset(EVO_HAVE_ASAN CACHE)
+        check_cxx_source_compiles("int main() { return 0; }" EVO_HAVE_ASAN)
+        cmake_pop_check_state()
+    endfunction()
+    evo_check_classic_asan()
+    if(EVO_HAVE_ASAN)
+        set(EVO_TEST_ASAN ON)
+        target_compile_options(classic_checkpoint_numbers PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+        target_link_options(classic_checkpoint_numbers PRIVATE -fsanitize=address)
+        message(STATUS "classic_checkpoint_numbers: AddressSanitizer ${EVO_TEST_ASAN}")
+    else()
+        message(STATUS "classic_checkpoint_numbers: ASan compile/link probe failed with ${CMAKE_BUILD_TYPE} flags/libraries; keeping test unsanitized")
+    endif()
+endif()
+add_test(NAME classic_checkpoint_numbers COMMAND classic_checkpoint_numbers)
 
 foreach(g2_target genome_v2_codec genome_v2_tests genome_v2_frontend genome_v2_resume_compat genome_v2_config_compat)
     add_executable(${g2_target} tests/${g2_target}.cpp)
