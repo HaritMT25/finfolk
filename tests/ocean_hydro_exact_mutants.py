@@ -3,6 +3,10 @@
 
 No production edits. Expected mutant refusals are gate successes. Any unexpected
 exit or missed mutant stops the script. Run with nice -n 19.
+
+PR-local evidence for PR #115 (base 18e1006), run by hand; not a CI gate. The
+mutation targets are exact source strings and the witness compares head with a
+fixed base, so a later refactor or deliberate law change stops it by design.
 """
 from pathlib import Path
 import argparse
@@ -18,7 +22,25 @@ MUTANTS = {
     'inverse_first_entry': ('ocean_energy.hpp', 'std::memcmp(&input,&inverseInput,sizeof(input))',
                             'std::memcmp(&input,&inverseInput,sizeof(float))', 'checkMemo', 'inertia key'),
     'source_stale_coefficients': ('ocean_energy.hpp', 'std::memcmp(coefficientKey.data(),&c,sizeof(c))==0',
-                                  'true', 'checkNoReceipt', 'source uncached'),
+                                  'true', 'checkNoReceipt', 'source receipt-off (memo) step vs reference'),
+    # Receipt bytes only: head receipt-on vs head receipt-on could not see this.
+    'receipt_external_work': ('hydro_step.hpp', 'r.externalWork=kSubDt*dot6(external,r.outgoing)',
+                              'r.externalWork=dot6(external,r.outgoing)', 'checkNoReceipt',
+                              'reference step receipt'),
+    'receipt_off_source_copied_twice': (
+        'hydro_step.hpp',
+        'return stepHydroImpl<false>(c,support,cfg,held,bodyBuoy,genomeLength,state,foodReserves,nullptr,external,beforeSubstep);',
+        'auto copy=beforeSubstep;return stepHydroImpl<false>(c,support,cfg,held,bodyBuoy,genomeLength,state,foodReserves,nullptr,external,copy);',
+        'checkNoReceipt', 'source is copied once per public call'),
+    'memo_load_caches_failure': (
+        'ocean_energy.hpp', 'if(!evalLoad(c,gas,fuel,next)) { out=next; return false; }',
+        'if(!evalLoad(c,gas,fuel,next)) { std::memcpy(coefficientKey.data(),&c,sizeof(c)); gasKey=g; fuelKey=f;'
+        ' loaded.emplace(next); out=next; return false; }',
+        'checkMemo', 'memo load failure never cached'),
+    'memo_inverse_caches_failure': (
+        'ocean_energy.hpp', 'if(!invS3(input,next)) return false;',
+        'if(!invS3(input,next)) { inverseInput=input; inverseResult=next; inverseReady=true; return false; }',
+        'checkMemo', 'memo inverse failure never cached'),
     'cull_drop_com_x': ('hydro_contact.hpp',
                         'boundAdd(boundMul(absoluteMaximum(support.ringX),radius),std::abs(L.com.x))',
                         'boundMul(absoluteMaximum(support.ringX),radius)', 'checkHullBounds', 'hull bound'),
@@ -56,7 +78,8 @@ def main():
             (case / 'tests').mkdir()
             shutil.copy2(ROOT / 'tests/ocean_hydro_exact_tests.hpp', case / 'tests')
             driver = case / 'driver.cpp'
-            driver.write_text('#include "tests/ocean_hydro_exact_tests.hpp"\n#include <iostream>\n'
+            driver.write_text('#define EVO_HYDRO_TEST_HULL_BOUND\n'
+                              '#include "tests/ocean_hydro_exact_tests.hpp"\n#include <iostream>\n'
                               'int main(){try{std::cout<<hydroexact::'+check+'()<<"\\n";return 0;}'
                               'catch(const std::exception& e){std::cerr<<e.what()<<"\\n";return 1;}}\n')
             flags = [os.environ.get('CXX', 'g++'), '-O3', '-std=c++20', '-ffp-contract=off',
