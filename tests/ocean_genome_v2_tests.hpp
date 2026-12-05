@@ -26,6 +26,7 @@ inline void testGenomeV2() {
         const std::string oceanBytes(reinterpret_cast<const char*>(&savedOcean), sizeof savedOcean);
         const auto dump = savedSim.dump();
         std::vector<const char*> refusals = {
+            "123", "[]", "null", "true",
             R"({"weightMutationMode":"bogus","targetFood":321,"waveSpeed":9})",
             R"({"genomeVersion":12,"targetFood":321,"waveSpeed":9})",
             R"({"genomeVersion":1,"genomeVersion":1})",
@@ -96,7 +97,7 @@ inline void testGenomeV2() {
     t.expect(oc_genome_version()==2&&oc_bias_genes()==1&&oc_brain_eval_version()==2&&oc_weight_mutation_mode()==1,"actual policy exports");
     const auto before=ofp::fingerprint(*g_world);
     const auto rs=rng.state(),ps=g_world->predRng_.state();
-    for(const char* bad:{R"({"genomeVersion":2,"brainEvalVersion":2,"weightMutationMode":"saturating","genomeMaxLength":80.5})",R"({"genomeVersion":2,"brainEvalVersion":2,"weightMutationMode":"saturating","hiddenNeurons":24})"}) {
+    for(const char* bad:{"123", "[]", "null", "true", R"({"genomeVersion":2,"brainEvalVersion":2,"weightMutationMode":"saturating","genomeMaxLength":80.5})",R"({"genomeVersion":2,"brainEvalVersion":2,"weightMutationMode":"saturating","hiddenNeurons":24})"}) {
         t.expect(oc_init(99,640,480,240,50,bad)==0,"invalid v2 startup refused");
         t.expect(ofp::fingerprint(*g_world)==before&&rng.state()==rs&&g_world->predRng_.state()==ps,"refusal preserves world and streams");
     }

@@ -30,6 +30,8 @@ inline std::string probeInitWorld(OceanWorld& w, unsigned seed, int W, int H, do
     OceanConfig oc;
     std::string err;
     if (e1 && !readOceanJson(kE1PresetJson, sc, oc, err, false)) return err;
+    // A supplied --cfg is a file boundary even with --e1: absent policy means
+    // legacy v1. Only the preset without a caller config is a fresh v2 world.
     if (!readOceanJson(cfgJson, sc, oc, err, true, true)) return err;
     clampOceanSimConfig(sc);
     oc.depth = (float)depth;

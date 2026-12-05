@@ -5776,6 +5776,36 @@ async function pageSetupStateUX() {
     }
 }
 
+async function pageSetupSaveTransitions() {
+    section('Save setup waits through Turbo ownership transfers');
+    const idle = makeWorker();
+    idle.send({ cmd: 'saveSetup', id: 73 });
+    const answer = await idle.wait(isType('saveSetup'), 'idle Save setup refusal');
+    ok(answer.id === 73 && answer.error === 'Turbo is not running', 'worker refuses Save setup before its module exists');
+    idle.kill();
+    const p = await bootV2('?guide=0&intro=0');
+    p.hooks.onWorker = sh => sh.pause();
+    const downloads = p.downloads.length;
+    p.click('turbobtn');
+    const sh = p.worker();
+    ok(p.T.turboState === 'entering', 'Save setup entering fixture');
+    p.click('savecp');
+    ok(p.msg() === 'Turbo is starting: a moment.' && !sh.toWorker.some(m => m.cmd === 'saveSetup') &&
+       p.downloads.length === downloads, 'entering: Save setup waits without sending a request or writing a file');
+    await until(() => sh.queued(isType('stats')), 'startup stats');
+    sh.resume(); await until(() => p.T.turboState === 'turbo', 'Turbo after Save setup');
+    sh.pause(); p.click('turboexit');
+    ok(p.T.turboState === 'exiting', 'Save setup exiting fixture');
+    p.click('savecp');
+    ok(p.msg() === 'Turbo is handing the world back: a moment.' && !sh.toWorker.some(m => m.cmd === 'saveSetup') &&
+       p.downloads.length === downloads, 'exiting: Save setup waits without sending a request or writing a file');
+    await until(() => sh.queued(isType('memory')), 'hand-back memory');
+    sh.resume(); await until(() => p.T.turboState === 'live', 'live after Save setup');
+    const f = frame(p.M);
+    p.raf(performance.now()); p.raf(performance.now() + 16);
+    ok(frame(p.M) > f && !p.uncaught.length, 'Save setup during transfers preserves startup, hand-back and local progress');
+}
+
 async function pageV2SaveRefusals() {
     section('v2: outgoing copy refusals name the field and keep frames advancing');
     const p = await bootV2('?guide=0&intro=0');
@@ -5809,6 +5839,7 @@ async function pageV2SaveRefusals() {
 }
 
 const SECTIONS = {
+    pageSetupSaveTransitions,
     pageV2SaveRefusals,
     genomeV2World,
     roundTripGenomeV2: () => roundTrip('Genome v2 with bias', { genomeVersion: 2, brainEvalVersion: 2, biasGenes: true, hiddenNeurons: 12, weightMutationMode: 'saturating' }),

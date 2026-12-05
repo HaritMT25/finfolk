@@ -36,6 +36,13 @@ int main() {
     G2_CHECK(evo_init(42, 640, 480, 3, nullptr) == 1, "fresh module startup");
     G2_CHECK(g_world->cfg.genomeVersion == 2 && g_world->cfg.biasGenes,
         "fresh module policy");
+    const auto before = checkpoint::serialize(*g_world, "test"), state = rng.state();
+    for (const char* bad : {"123", "[]", "null", "true"}) {
+        G2_CHECK(evo_init(99, 640, 480, 3, bad) == 0 &&
+            std::string(evo_last_error()) == "config must be an object", "non-object config refused");
+        G2_CHECK(checkpoint::serialize(*g_world, "test") == before && rng.state() == state,
+            "non-object refusal preserves world and RNG");
+    }
     G2_CHECK(evo_set_param("targetFood", 7) == 1 && g_world->cfg.genomeVersion == 2,
         "live edit preserves v2");
     G2_CHECK(evo_init(42, 640, 480, 3, "{}") == 1 &&

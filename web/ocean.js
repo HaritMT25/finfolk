@@ -1773,6 +1773,7 @@
   var setupSave = null, setupSaveSeq = 0;
   function saveSetup() {
     if (!initArgs) return;
+    if (turboState === "entering" || turboState === "exiting") { turboWait(); return; }
     var my = { id: ++setupSaveSeq, setup: setupNow(), onWay: onTheWay(), waiting: waitingNow() };
     if (turboState !== "live") {
       setupSave = my;

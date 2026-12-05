@@ -788,9 +788,13 @@ async function reviewV2Refusals() {
   const cp = JSON.parse(M.UTF8ToString(M._evo_checkpoint())), before = M.UTF8ToString(M._evo_checkpoint());
   const floor = el("adv_minPopulation").value; cp.config.minPopulation = .5;
   await G.load("fraction-v2.json", JSON.stringify(cp));
-  ok(G.said() === "Couldn't load that checkpoint: minPopulation = 0.5: must be a whole number that fits an int" &&
-     M.UTF8ToString(M._evo_checkpoint()) === before && el("adv_minPopulation").value === floor,
-     "v2 floor 0.5 refusal names field and value, world and field unchanged",G.said());
+  // The inherited #117 preflight keeps the checkpoint/format/config context.
+  ok(G.said() === "Couldn't load that checkpoint: checkpoint load error: format 3: config: minPopulation = 0.5: must be a whole number that fits an int",
+     "v2 floor 0.5 refusal names field and value with checkpoint context",G.said());
+  ok(M.UTF8ToString(M._evo_checkpoint()) === before,
+     "v2 floor 0.5 refusal preserves the complete running world");
+  ok(el("adv_minPopulation").value === floor,
+     "v2 floor 0.5 refusal preserves the page field");
   await G.load("finite-overflow-start.json",fixture.checkpointText);
   if (el("pausebtn").getAttribute("aria-label") === "play") el("pausebtn").click();
   G.P.frame();

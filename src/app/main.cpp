@@ -101,7 +101,7 @@ void printUsage(const char* prog) {
         "  --triangular-motion   couple speed+turn: fast=>can't turn, slow=>turns freely (default off)\n"
         "  --max-turn-rate F     [triangular] max heading change in rad/s at zero forward drive (default 4.0)\n"
         "  --genome-version N   2 (default), or 1 for the legacy research policy.\n"
-        "  --bias-genes         Constant-source genes in v2 (on for fresh worlds).\n"
+        "  --bias-genes         Constant-source genes in v2 (on by default; no CLI off switch).\n"
         "  --hidden-neurons N   Supported hidden count: 12.\n"
         "  --brain-eval-version N  1 for v1, 2 for v2.\n"
         "  --genome-min N        (default 16)  --genome-max N (default 80)\n"
@@ -225,6 +225,7 @@ int main(int argc, char** argv) {
     std::string runName;
     std::string saveCheckpoint;    // --save-checkpoint FILE (written at end of run)
     bool haveBrainPolicyFlag = false;
+    bool haveBiasFlag = false, haveEvalFlag = false, haveMutationFlag = false;
     std::string loadCheckpoint;    // --load-checkpoint FILE (resume)
     int         checkpointEvery = 0;   // --checkpoint-every N (0 = off)
     std::string checkpointBase;        // prefix for the periodic files
@@ -249,12 +250,6 @@ int main(int argc, char** argv) {
         return result.ec == std::errc{} && result.ptr == end;
     };
     SimConfig cfg;                       // all other tunable parameters
-
-    // Selecting the research schema restores its complete policy; explicit
-    // evaluator/mutation/bias flags are still validated after normal parsing.
-    for (int i = 1; i + 1 < argc; ++i)
-        if (std::string(argv[i]) == "--genome-version" && std::string(argv[i + 1]) == "1")
-            applyLegacyGenomePolicy(cfg);
 
     // Parse args. next() consumes the following token as this flag's value.
     for (int i = 1; i < argc; ++i) {
@@ -318,7 +313,7 @@ int main(int argc, char** argv) {
         else if (arg == "--genome-init-min") rawGenomeLengths.emplace_back(&cfg.genomeInitMin, next("--genome-init-min"));
         else if (arg == "--genome-init-max") rawGenomeLengths.emplace_back(&cfg.genomeInitMax, next("--genome-init-max"));
         else if (arg == "--mutation")         cfg.mutationMultiplier= std::atof(next("--mutation"));
-        else if (arg == "--bias-genes") { haveBrainPolicyFlag = true; cfg.biasGenes = true; }
+        else if (arg == "--bias-genes") { haveBrainPolicyFlag = haveBiasFlag = true; cfg.biasGenes = true; }
         else if (arg == "--genome-version") {
             haveBrainPolicyFlag = true;
             if (!strictInt(next("--genome-version"), cfg.genomeVersion)) {
@@ -334,14 +329,14 @@ int main(int argc, char** argv) {
             }
         }
         else if (arg == "--brain-eval-version") {
-            haveBrainPolicyFlag = true;
+            haveBrainPolicyFlag = haveEvalFlag = true;
             if (!strictInt(next("--brain-eval-version"), cfg.brainEvalVersion)) {
                 std::cerr << "Error: --brain-eval-version requires a complete integer.\n";
                 return 1;
             }
         }
         else if (arg == "--weight-mutation-mode") {
-            haveBrainPolicyFlag = true;
+            haveBrainPolicyFlag = haveMutationFlag = true;
             const std::string mode = next("--weight-mutation-mode");
             if (!parseWeightMutationMode(mode, cfg.weightMutationMode)) {
                 std::cerr << "Error: --weight-mutation-mode must be legacy or saturating.\n";
@@ -454,6 +449,13 @@ int main(int argc, char** argv) {
                      "nothing will be written without --headless.\n";
     }
 
+    // Resolve defaults from the final parsed schema, preserving every explicit
+    // policy override regardless of flag order or integer spelling.
+    if (cfg.genomeVersion == 1) {
+        if (!haveBiasFlag) cfg.biasGenes = false;
+        if (!haveEvalFlag) cfg.brainEvalVersion = 1;
+        if (!haveMutationFlag) cfg.weightMutationMode = WeightMutationMode::Legacy;
+    }
     // Defer every length conversion until the final schema is known. Validate
     // all supplied tokens, including repeated/overridden ones, in v2.
     for (const auto& [destination, token] : rawGenomeLengths) {

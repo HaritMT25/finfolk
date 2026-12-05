@@ -441,6 +441,8 @@ inline bool readOceanJson(const char* json, SimConfig& simConfig, OceanConfig& o
     const std::string wrapped = std::string("{\"config\":") + json + "}";
     jsonm::Value root;
     if (!jsonm::Parser::parse(wrapped, root, err)) { err = "config parse error: " + err; return false; }
+    const auto* config = root.find("config");
+    if (!config || !config->isObject()) { err = "config must be an object"; return false; }
     // Stage every update: later policy or Ocean checks can refuse even when
     // the JSON contains only pre-existing keys. Publish both configs together.
     SimConfig nextSim = simConfig;

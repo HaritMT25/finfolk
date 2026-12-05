@@ -566,6 +566,8 @@ EVO_EXPORT int evo_init(unsigned seed, int width, int height, int population,
             g_error = "config parse error: " + err;
             return 0;
         }
+        const auto* config = root.find("config");
+        if (!config || !config->isObject()) { g_error = "config must be an object"; return 0; }
         if (!resourceConfig(root)) return 0;
         if (!checkpoint::readConfig(root, cfg, g_error, [](SimConfig& staged) {
             if (staged.genomeVersion == 1) clampConfig(staged);

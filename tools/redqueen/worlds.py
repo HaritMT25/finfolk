@@ -1815,9 +1815,14 @@ def scan_zeros(root, wid, st, treatment, log_every=None):
 # ================================================================== engine
 def supports_genome_policy(exe):
     """Probe the executable's advertised CLI, including pre-v2 pinned engines."""
-    r = subprocess.run([exe, "--help"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                       stdin=subprocess.DEVNULL, check=False)
-    return re.search(rb"(?<![\w-])--genome-version(?=[\s=]|$)", r.stdout + r.stderr) is not None
+    try:
+        r = subprocess.run([exe, "--help"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           stdin=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise WorldsError(f"engine --help failed: {e}") from e
+    if r.returncode != 0:
+        raise WorldsError(f"engine --help failed: exit {r.returncode}")
+    return re.search(rb"(?<![\w-])--genome-version(?=[\s=,\]]|$)", r.stdout + r.stderr) is not None
 
 
 def segment_args(world, sched, seg, start, ckpt_path=None, reseed=None, genome_policy_supported=False):
