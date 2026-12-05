@@ -91,7 +91,7 @@ T=$(cd "$(dirname "${BASH_SOURCE[0]}")/../tools/invasion" && pwd)
 PY="python3 -I"
 rm -rf "$W"; mkdir -p "$W"; cd "$W" || exit 2
 fail() { echo "FAIL: $*" >&2; exit 1; }
-eng() { "$BIN" --no-render --log-every 250 "$@" > /dev/null 2>&1 || fail "evo_boids $* exited $?"; }
+eng() { local policy=(); case " $* " in *" --load-checkpoint "*) ;; *) policy=(--genome-version 1);; esac; "$BIN" "${policy[@]}" --no-render --log-every 250 "$@" > /dev/null 2>&1 || fail "evo_boids $* exited $?"; }
 
 eng --headless 1500 --seed 1 --population 200 --save-checkpoint A.json
 eng --headless 1500 --seed 2 --population 200 --save-checkpoint B.json

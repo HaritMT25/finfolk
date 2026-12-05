@@ -566,6 +566,8 @@ EVO_EXPORT int evo_init(unsigned seed, int width, int height, int population,
             g_error = "config parse error: " + err;
             return 0;
         }
+        const auto* config = root.find("config");
+        if (!config || !config->isObject()) { g_error = "config must be an object"; return 0; }
         if (!resourceConfig(root)) return 0;
         if (!checkpoint::readConfig(root, cfg, g_error, [](SimConfig& staged) {
             if (staged.genomeVersion == 1) clampConfig(staged);
@@ -704,7 +706,7 @@ EVO_EXPORT int evo_set_param(const char* name, double value) {
     SimConfig cfg = g_world->cfg;
     if (!checkpoint::readConfig(root, cfg, g_error, [](SimConfig& staged) {
             if (staged.genomeVersion == 1) clampConfig(staged);
-        })) return 0;
+        }, false)) return 0;
     if (cfg.genomeVersion != 1) {
         if (const char* why = brainPolicyConfigError(cfg)) { g_error = why; return 0; }
     }
@@ -1083,7 +1085,7 @@ EVO_EXPORT const char* evo_default_config() {
 // native serial CLI would write for the same seed/config/steps.
 EVO_EXPORT const char* evo_checkpoint() {
     if (!g_world) return "";
-    g_checkpoint = checkpoint::serialize(*g_world, EVO_VERSION);
+    g_checkpoint = checkpoint::serialize(*g_world, EVO_VERSION, &g_error);
     return g_checkpoint.c_str();
 }
 

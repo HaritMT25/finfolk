@@ -57,7 +57,11 @@ NW=${RQ_TEST_WORKERS:-10}
 [ -d "$W" ] && chmod -R u+w "$W" 2> /dev/null   # (a read-only archive of section 9)
 rm -rf "$W"; mkdir -p "$W"; cd "$W" || exit 2
 fail() { echo "FAIL: $*" >&2; exit 1; }
-eng() { "$BIN" --no-render --log-every 250 "$@" > /dev/null 2>&1 || fail "evo_boids $* exited $?"; }
+LEGACY_POLICY=()
+if $PY -c 'import sys; sys.path.insert(0, sys.argv[1]); import worlds; sys.exit(0 if worlds.supports_genome_policy(sys.argv[2]) else 1)' "$T" "$BIN"; then
+    LEGACY_POLICY=(--genome-version 1)
+fi
+eng() { local policy=(); case " $* " in *" --load-checkpoint "*) ;; *) policy=("${LEGACY_POLICY[@]}");; esac; "$BIN" "${policy[@]}" --no-render --log-every 250 "$@" > /dev/null 2>&1 || fail "evo_boids $* exited $?"; }
 RUN="$PY $T/run.py"
 GUARD="--disk-min $W:200 --mem-min-mb 50"
 $PY -c 'import sys; print("redqueen_tooling: Python", sys.version.split()[0])'

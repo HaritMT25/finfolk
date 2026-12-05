@@ -1200,6 +1200,7 @@
   }
   function initWorld(seed, population, cfg, size) {
     if (!engineOk()) return false;
+    cfg = EvoUI.freshGenomeConfig(cfg);
     var problem = resourceProblem("population", population, true), badKey = "population";
     Object.keys(cfg).some(function (k) { var why = resourceProblem(k, cfg[k], true); if (why) { problem = why; badKey = k; return true; } return false; });
     if (problem) { showError((badKey === "population" && population < 0 ? "evo_init failed: " : "") + (LABELS[badKey] || badKey) + " " + problem + "."); return false; }
@@ -1998,6 +1999,7 @@
     if (!engineOk()) return;
     if (guardTurbo()) return;
     var str = Module.UTF8ToString(Module._evo_checkpoint());
+    if (!str) { showError("Couldn't save the world: " + Module.UTF8ToString(Module._evo_last_error()) + ". Nothing was written; your world keeps running here."); return; }
     var frameNo = Math.round(new Float64Array(heap(), Module._evo_stats(), STATS_LEN)[3]);
     var blob = new Blob([str], { type: "application/json" });
     var url = URL.createObjectURL(blob);
@@ -2120,7 +2122,9 @@
       if (turboState !== "exiting") return;
       turboState = "live";
       /* (reuses the width/height re-read + selection clear; refused, this page's copy runs on with what the worker applied) */
-      var back = loadCheckpointText(msg.json, true);
+      var back = false;
+      if (msg.error) showError("Turbo could not return its world: " + msg.error + ". Restored the pre-Turbo copy; your world keeps running here.");
+      else back = loadCheckpointText(msg.json, true);
       setPaused(false);             /* turbo implies running; come back un-paused */
       updateLocks();
       if (back) { showNote("Turbo ran " + (turboStats ? turboStats.totalSteps.toLocaleString() : 0) + " steps."); sayUnread("The engine", "Turbo's world"); turboAcked = []; }
@@ -2162,6 +2166,8 @@
   }
   function enterTurbo() {
     if (turboState !== "live" || !engineOk()) return;
+    var checkpoint = Module.UTF8ToString(Module._evo_checkpoint());
+    if (!checkpoint) { showError("Turbo couldn't start: " + Module.UTF8ToString(Module._evo_last_error()) + ". Your world keeps running here."); return; }
     if (asking) hideAsk();   /* (its start would be refused now: Stop Turbo first) */
     turboState = "entering";
     turboStats = null;
@@ -2187,7 +2193,7 @@
        * the worker records on from here at the same interval */
       if (Module._evo_rec_flush) { Module._evo_rec_flush(); if (dash()) dash().pump(); }
       turboWorker.postMessage({ cmd: "start",
-                                checkpoint: Module.UTF8ToString(Module._evo_checkpoint()),
+                                checkpoint: checkpoint,
                                 js: moduleUrls.js, wasm: moduleUrls.wasm,
                                 threads: Module._evo_threads ? Module._evo_threads() : 1,
                                 recEvery: dash() ? dash().every() : 60,
@@ -2906,7 +2912,7 @@
     ml.textContent = (threaded
       ? "Running the threaded module (" + threadCount() + " threads): fast, not reproducible from the seed."
       : "Running the single-threaded module (" + threadWhy + "): " + replayClaim() + ".") +
-      " Drawing: " + drawingName() + ".";
+      " " + EvoUI.genomeLabel(runCfg) + ". Drawing: " + drawingName() + ".";
   }
   function start() {
     if (!engineOk()) return;

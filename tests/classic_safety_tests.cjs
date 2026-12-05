@@ -60,7 +60,7 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 const { pageIds, makeDom, makeWindow, recorder } = require("./ui_inspector_tests.cjs");
-const WEB = path.join(__dirname, "..", "web");
+const WEB = process.env.CLASSIC_TEST_WEB || path.join(__dirname, "..", "web");
 const read = (f) => fs.readFileSync(path.join(WEB, f), "utf8");
 const createClassic = require(path.join(WEB, "evo_boids.js"));
 const mkClassic = () => createClassic({ locateFile: (p) => path.join(WEB, p) });
@@ -211,7 +211,18 @@ async function pageRules() {
   const M = box.M;
   let inits = 0;
   const init0 = M._evo_init;
-  M._evo_init = function () { inits++; return init0.apply(this, arguments); };
+  const freshPolicy = () => {
+    const c = configOf(M);
+    return c.genomeVersion === 2 && c.brainEvalVersion === 2 && c.weightMutationMode === "saturating" &&
+           c.biasGenes === true && c.hiddenNeurons === 12 && c.genomeMaxLength === 80;
+  };
+  ok(freshPolicy() && /Genome v2/.test(el("modeline").textContent), "Classic bare boot: full v2 policy and running label");
+  M._evo_init = function () {
+    inits++;
+    const result = init0.apply(this, arguments);
+    if (result) ok(freshPolicy(), "Classic creation entry point uses full v2 policy");
+    return result;
+  };
   const asked = () => !el("startask").hidden;
   const msg = () => el("startaskmsg").textContent;
   const said = () => el("err").textContent;
@@ -457,6 +468,27 @@ async function startedPage(o) {
   return G;
 }
 
+async function pageLegacyPolicy() {
+  section("Legacy checkpoint opening keeps v1; the next fresh creation uses v2");
+  const G = await startedPage(), { el, box } = G, M = box.M;
+  const fixture = fs.readFileSync(path.join(__dirname, "fixtures/genome_v1_format1.json"), "utf8");
+  await G.load("legacy.json", fixture);
+  if (G.asked()) el("startconfirm").click();
+  G.settle();
+  const loaded = configOf(M);
+  ok((loaded.genomeVersion || 1) === 1 && !loaded.biasGenes && /Genome v1 — legacy/.test(el("modeline").textContent),
+     "pre-v2 checkpoint remains v1 and is labelled legacy");
+  M._evo_step(10); M._evo_sync();
+  const saved = JSON.parse(M.UTF8ToString(M._evo_checkpoint()));
+  ok(saved.formatVersion === 1 && !saved.config.genomeVersion, "legacy continuation saves as v1");
+  el("restart").click();
+  if (G.asked()) el("startconfirm").click();
+  G.settle();
+  const fresh = configOf(M);
+  ok(fresh.genomeVersion === 2 && fresh.brainEvalVersion === 2 && fresh.biasGenes === true &&
+     fresh.weightMutationMode === "saturating", "Restart after legacy opening creates v2");
+}
+
 /* P1: a file JSON.parse refuses but the engine's reader takes (std::strtod: "+1") never replaces a run unasked */
 async function reviewLoadBypass() {
   section("5a. P1: a file the page cannot read never reaches the engine unasked");
@@ -607,9 +639,20 @@ async function reviewFrameErrors() {
 }
 
 /* P2: the record of what runs is the engine's: a loaded floor of 0.5 runs as 0; the speeds the engine put in order */
+const V1 = { genomeVersion: 1, biasGenes: false, hiddenNeurons: 12, brainEvalVersion: 1, weightMutationMode: "legacy" };
+function legacyInit(M, seed, width, height, population, cfg = {}) {
+  return cstr(M, JSON.stringify({...V1, ...cfg}), p => M._evo_init(seed, width, height, population, p));
+}
+async function legacyPage(G, brain = false) {
+  const M = G.box.M, cfg = {...configOf(M), ...V1, predatorBrain: brain};
+  legacyInit(M, 42, M._evo_width(), M._evo_height(), M._evo_creature_count(), cfg);
+  await G.load("legacy.json", M.UTF8ToString(M._evo_checkpoint()));
+}
+
 async function reviewRecord() {
   section("5f. P2: the record of what runs is the engine's own (reverts and notes say it)");
   const G = await startedPage(), { el, box } = G, M = box.M;
+  await legacyPage(G, true);   // #110 historical format-2 fixture
   const cp = JSON.parse(M.UTF8ToString(M._evo_checkpoint()));
   cp.config.minPopulation = 0.5;
   await G.load("half.json", JSON.stringify(cp));
@@ -683,6 +726,7 @@ async function reviewRecordRule() {
 async function reviewOverflow() {
   section("6c. P2: values the engine cannot keep are refused first; a world that overflowed is contained everywhere");
   const G = await startedPage({ dash: true }), { D, el, box } = G, M = box.M;
+  await legacyPage(G);   // #110 original assertions on a v1/format-1 world
   G.setField("adv_metabolicRate", 1e39);
   ok(G.said() === "Energy burned per second is too large for the engine (it keeps 32-bit numbers, at most about 3.4e38) (the running world keeps 1.5)." &&
      el("adv_metabolicRate").value === "1.5" && configOf(M).metabolicRate === 1.5 && D.errors.length === 0,
@@ -735,6 +779,51 @@ async function reviewOverflow() {
   await until(() => G.state() === "live", "a hand-back of the overflowed world");
   ok(D.errors.length === 0 && agree() && /^Turbo ran [\d,]+ steps\.$|can't be read back/.test(G.said()),
      "  its hand-back: the world loads, its unreadable config contained (the record stays the page's, and agrees), nothing thrown", G.said());
+}
+
+async function reviewV2Refusals() {
+  section("6d. v2 overflow refuses Turbo and Save; refused hand-back restores pre-Turbo copy");
+  const fixture = JSON.parse(fs.readFileSync(path.join(__dirname,"fixtures/genome_v2_overflow.json"),"utf8"))[0];
+  const G = await startedPage({dash:true}), {el,box} = G, M = box.M;
+  const cp = JSON.parse(M.UTF8ToString(M._evo_checkpoint())), before = M.UTF8ToString(M._evo_checkpoint());
+  const floor = el("adv_minPopulation").value; cp.config.minPopulation = .5;
+  await G.load("fraction-v2.json", JSON.stringify(cp));
+  // The inherited #117 preflight keeps the checkpoint/format/config context.
+  ok(G.said() === "Couldn't load that checkpoint: checkpoint load error: format 3: config: minPopulation = 0.5: must be a whole number that fits an int",
+     "v2 floor 0.5 refusal names field and value with checkpoint context",G.said());
+  ok(M.UTF8ToString(M._evo_checkpoint()) === before,
+     "v2 floor 0.5 refusal preserves the complete running world");
+  ok(el("adv_minPopulation").value === floor,
+     "v2 floor 0.5 refusal preserves the page field");
+  await G.load("finite-overflow-start.json",fixture.checkpointText);
+  if (el("pausebtn").getAttribute("aria-label") === "play") el("pausebtn").click();
+  G.P.frame();
+  const reason = "cannot save: creatures.foodReserves is not finite (overflow)";
+  ok(M.UTF8ToString(M._evo_checkpoint()) === "" && M.UTF8ToString(M._evo_last_error()) === reason,
+     "accepted foodEnergy 3e38 overflows; engine refuses checkpoint with field");
+  let frame = tickOf(M), count = workers.length;
+  el("turbobtn").click();
+  ok(G.state() === "live" && workers.length === count && G.said() === "Turbo couldn't start: " + reason + ". Your world keeps running here.",
+     "v2 Turbo refusal is visible and no worker starts",G.said());
+  G.P.frame(); ok(tickOf(M) > frame,"frame keeps advancing after Turbo refusal");
+  let urls = 0; const create = G.P.ctx.URL.createObjectURL;
+  G.P.ctx.URL.createObjectURL = (...args) => { urls++; return create(...args); };
+  frame = tickOf(M); el("savecp").click();
+  ok(urls === 0 && G.said() === "Couldn't save the world: " + reason + ". Nothing was written; your world keeps running here.",
+     "v2 Save refusal creates no Blob URL or download",G.said());
+  G.P.frame(); ok(tickOf(M) > frame,"frame keeps advancing after Save refusal");
+  if (el("pausebtn").getAttribute("aria-label") !== "play") el("pausebtn").click();
+  const turboFixture = JSON.parse(fixture.checkpointText); turboFixture.config.maxAge = 1e30;
+  await G.load("finite-turbo-start.json",JSON.stringify(turboFixture));
+  const preTurbo = M.UTF8ToString(M._evo_checkpoint()), entryFrame = tickOf(M);
+  el("turbobtn").click(); await until(()=>G.state()==="turbo","v2 finite start reaches Turbo");
+  const worker = workers[workers.length-1];
+  await until(()=>worker.w.ctx.totalSteps > 0,"worker overflows after stepping");
+  el("turboexit").click(); await until(()=>G.state()==="live","v2 refused hand-back recovers");
+  ok(G.said() === "Turbo could not return its world: " + reason + ". Restored the pre-Turbo copy; your world keeps running here." &&
+     M.UTF8ToString(M._evo_checkpoint()) === preTurbo && tickOf(M) === entryFrame,
+     "overflow in Turbo restores exact pre-Turbo copy and names field",G.said());
+  G.P.frame(); ok(tickOf(M) > entryFrame && G.D.errors.length === 0,"restored world's frame keeps advancing without blank/stuck world");
 }
 
 /* ================================================ 7. the third review of PR #104 (Hydrogen, fe5f9e6) ================================================ */
@@ -1528,7 +1617,7 @@ async function followupLimits() {
     const cfg = { [k]: limit + 1 };
     if (k === "currentEddies") cfg.currentStrength = 1;
     const r = k === "population" ? M._evo_init(42, 1920, 1080, limit + 1, 0)
-      : cstr(M, JSON.stringify(cfg), (p) => M._evo_init(42, 1920, 1080, 1, p));
+      : cstr(M, JSON.stringify({...V1,...cfg}), (p) => M._evo_init(42, 1920, 1080, 1, p));
     const err = M.UTF8ToString(M._evo_last_error());
     ok(r === 0 && err.includes(String(limit)) && M.UTF8ToString(M._evo_checkpoint()) === before,
        k + " init above " + limit + ": refused with limit, old world/RNG unchanged", [r, err]);
@@ -1548,7 +1637,7 @@ async function followupLimits() {
     ok(r === 0 && /safe limit/.test(M.UTF8ToString(M._evo_last_error())), "file geometry refuses dimensions/grid beyond ceiling", [w, h, p, r]);
   }
   { // Exact maximum: this positive radius is legal without init's clamp.
-    cstr(M, '{"perceptionRadius":1}', (ptr) => M._evo_init(42, 4096, 4096, 1, ptr));
+    cstr(M, JSON.stringify({...V1,perceptionRadius:1}), (ptr) => M._evo_init(42, 4096, 4096, 1, ptr));
     const cp = JSON.parse(M.UTF8ToString(M._evo_checkpoint()));
     ok(cstr(M, JSON.stringify(cp), (ptr) => M._evo_load_checkpoint(ptr)) === 1, "file accepts the 16785409-cell boundary (4096,4096,1)");
     M._evo_init(42, 1920, 1080, 1, 0);
@@ -1560,7 +1649,7 @@ async function followupLimits() {
     const cfg = { [k]: limit };
     if (k === "currentEddies") cfg.currentStrength = 1;
     const r = k === "population" ? M._evo_init(42, 100, 100, limit, 0)
-      : cstr(M, JSON.stringify(cfg), (p) => M._evo_init(42, 100, 100, 1, p));
+      : cstr(M, JSON.stringify({...V1,...cfg}), (p) => M._evo_init(42, 100, 100, 1, p));
     ok(r === 1, k + " init at safe ceiling succeeds", r);
   }
   for (const turbo of [false, true]) {
@@ -1601,11 +1690,11 @@ async function followupLimits() {
 }
 async function followupRawNumbers() {
   section("11g. raw integer range guards preserve legacy numeric acceptance");
-  const M = await mkClassic(); M._evo_init(42, 100, 100, 1, 0);
+  const M = await mkClassic(); legacyInit(M, 42, 100, 100, 1);
   const before = M.UTF8ToString(M._evo_checkpoint()), legacy = JSON.parse(before);
-  cstr(M, '{"weightMutationMode":"saturating"}', (p) => M._evo_init(42, 100, 100, 1, p));
+  legacyInit(M, 42, 100, 100, 1, {weightMutationMode:"saturating"});
   const policy = JSON.parse(M.UTF8ToString(M._evo_checkpoint()));
-  M._evo_init(42, 100, 100, 1, 0);
+  legacyInit(M, 42, 100, 100, 1);
   // Use genuine format-3 and legacy payloads. Refuse before narrowing and
   // structural loading; each case retains the same live legacy world.
   const cases = [
@@ -1622,35 +1711,41 @@ async function followupRawNumbers() {
     const r = cstr(M, JSON.stringify(cp).replace(/"(NaN|-?Infinity)"/g, "$1"), (p) => M._evo_load_checkpoint(p)), err = M.UTF8ToString(M._evo_last_error());
     ok(r === 0 && err.includes(key) && (key === "foodPatchRadius" ? err === "foodPatchRadius has a safe limit of 10000" : err === key + " must be finite and in int range") && M.UTF8ToString(M._evo_checkpoint()) === before,
        "format " + format + " " + group + "." + key + "=" + value + ": clean raw refusal, world kept", [r, err]);
-    M._evo_init(42, 100, 100, 1, 0);
+    legacyInit(M, 42, 100, 100, 1);
   }
   for (const key of ["width", "height"]) {
-    M._evo_init(42, key === "width" ? 4096 : 100, key === "height" ? 4096 : 100, 1, 0);
+    legacyInit(M, 42, key === "width" ? 4096 : 100, key === "height" ? 4096 : 100, 1);
     const original = M.UTF8ToString(M._evo_checkpoint()), cp = JSON.parse(original); cp.world[key] = 4096.5;
     ok(cstr(M, JSON.stringify(cp), (p) => M._evo_load_checkpoint(p)) === 1 && M.UTF8ToString(M._evo_checkpoint()) === original,
        "legacy " + key + " 4096.5 truncates to accepted ceiling, identical checkpoint");
+    M._evo_init(42, key === "width" ? 4096 : 100, key === "height" ? 4096 : 100, 1, 0);
+    const v2original = M.UTF8ToString(M._evo_checkpoint()), v2cp = JSON.parse(v2original); v2cp.world[key] = 4096.5;
+    ok(cstr(M, JSON.stringify(v2cp), p => M._evo_load_checkpoint(p)) === 0 &&
+       M.UTF8ToString(M._evo_last_error()) === "checkpoint load error: " + key + " = 4096.5: must be a whole number" &&
+       M.UTF8ToString(M._evo_checkpoint()) === v2original,
+       "format 3 " + key + " 4096.5 names field and value, preserves world");
   }
   for (const cfg of [{genomeMaxLength:80.5}, {genomeMaxLength:80.5,weightMutationMode:"saturating"},
                      {minPopulation:0.5}, {minPopulation:-0.5}, {genomeMaxLength:1024.5}]) {
     const truncated = Object.fromEntries(Object.entries(cfg).map(([k,v]) => [k, typeof v === "number" ? Math.trunc(v) : v]));
-    cstr(M, JSON.stringify(truncated), (p) => M._evo_init(42,100,100,1,p));
+    cstr(M, JSON.stringify({...V1,...truncated}), (p) => M._evo_init(42,100,100,1,p));
     const expected = M.UTF8ToString(M._evo_checkpoint());
-    ok(cstr(M, JSON.stringify(cfg), (p) => M._evo_init(42,100,100,1,p)) === 1 && M.UTF8ToString(M._evo_checkpoint()) === expected,
+    ok(cstr(M, JSON.stringify({...V1,...cfg}), (p) => M._evo_init(42,100,100,1,p)) === 1 && M.UTF8ToString(M._evo_checkpoint()) === expected,
        "init " + JSON.stringify(cfg) + ": fractional value retains main truncation and checkpoint");
   }
-  ok(cstr(M, '{"mutationMultiplier":1e100}', (p) => M._evo_init(42,100,100,1,p)) === 1,
+  ok(cstr(M, JSON.stringify({...V1,mutationMultiplier:1e100}), (p) => M._evo_init(42,100,100,1,p)) === 1,
      "legacy float mutationMultiplier 1e100 remains accepted");
   ok(cstr(M, "geneCost", (p) => M._evo_set_param(p, 1e100)) === 1,
      "legacy float setter geneCost 1e100 remains accepted");
-  M._evo_init(42,100,100,1,0);
+  legacyInit(M,42,100,100,1);
   // Cover every intOr key using the engine's authoritative integer-key list.
   const ints = fs.readFileSync(path.join(__dirname, "..", "src/core/checkpoint_io.hpp"), "utf8")
     .match(/inline bool configIntegerKey[\s\S]*?keys\[\] = \{([^}]+)\}/)[1].match(/"[^"]+"/g).map((k) => JSON.parse(k));
   for (const key of ints) for (const value of [1e300, -1e300, "NaN", "Infinity", "-Infinity", 2147483648, -2147483649]) {
-    const r = cstr(M, JSON.stringify({[key]:value}).replace(/"(NaN|-?Infinity)"/g, "$1"), (p) => M._evo_init(42, 100, 100, 0, p));
+    const r = cstr(M, JSON.stringify({...V1,[key]:value}).replace(/"(NaN|-?Infinity)"/g, "$1"), (p) => M._evo_init(42, 100, 100, 0, p));
     ok(r === 0 && M.UTF8ToString(M._evo_last_error()) === key + " must be finite and in int range" && M.UTF8ToString(M._evo_checkpoint()) === before,
        "init " + key + "=" + value + ": refuses raw integer, world kept");
-    M._evo_init(42, 100, 100, 1, 0); // isolate expected old-module failures
+    legacyInit(M, 42, 100, 100, 1); // isolate expected old-module failures
   }
   for (const key of ["maxPopulation", "predatorMaxPopulation"]) for (const value of [1e300, -1e300, NaN, Infinity, -Infinity, 2147483648]) {
     ok(cstr(M, key, (p) => M._evo_set_param(p, value)) === 0 && /int range|finite/.test(M.UTF8ToString(M._evo_last_error())) &&
@@ -1704,7 +1799,7 @@ async function followupInitBoundary() {
 async function round5Compatibility() {
   section("12. Round 5: effective members, safe negatives, narrowing, and stalled wrapping");
   const M = await mkClassic();
-  const init = (cfg) => cstr(M, typeof cfg === "string" ? cfg : JSON.stringify(cfg), (p) => M._evo_init(42,100,100,1,p));
+  const init = (cfg) => cstr(M, typeof cfg === "string" ? '{"genomeVersion":1,"biasGenes":false,"hiddenNeurons":12,"brainEvalVersion":1,"weightMutationMode":"legacy",' + cfg.slice(1) : JSON.stringify({...V1,...cfg}), (p) => M._evo_init(42,100,100,1,p));
   const save = () => M.UTF8ToString(M._evo_checkpoint());
   const load = (cp) => cstr(M, typeof cp === "string" ? cp : JSON.stringify(cp), (p) => M._evo_load_checkpoint(p));
   const pageSource = read("renderer.js");
@@ -1762,10 +1857,25 @@ async function round5Compatibility() {
     ["negative floor clamp",{predatorMinPopulation:-1,predatorMaxPopulation:-1}],
     ["genome swaps",{genomeMinLength:100,genomeMaxLength:80,genomeInitMin:120,genomeInitMax:90}]
   ]) {
-    const proposed = mirror(cfg);
-    ok(init(cfg) === 1 && Object.keys(proposed).every(k=>typeof proposed[k] === "number" ? Object.is(Math.fround(proposed[k]),Math.fround(configOf(M)[k])) : Object.is(proposed[k],configOf(M)[k])),
+    // #110's inverted genome ranges are a legacy swap fixture. Saturating
+    // policy deliberately validates coherent lengths before clampConfig.
+    const policy = label === "genome swaps" ? V1 : {genomeVersion:2, biasGenes:true, hiddenNeurons:12, brainEvalVersion:2, weightMutationMode:"saturating"};
+    const proposed = mirror({...cfg,...policy});
+    const sent = {...cfg,...policy};
+    const intKeys = vm.runInNewContext(page.match(/  var INT_KEYS = \{[\s\S]*?};/)[0] + ";INT_KEYS");
+    for (const k of Object.keys(sent)) if (intKeys[k] && typeof sent[k] === "number") sent[k] = Math.trunc(sent[k]);
+    ok(init(sent) === 1 && Object.keys(proposed).every(k=>typeof proposed[k] === "number" ? Object.is(Math.fround(proposed[k]),Math.fround(({...V1,...configOf(M)})[k])) : Object.is(proposed[k],({...V1,...configOf(M)})[k])),
        "Restart effective-config table: " + label + " mirrors the real init");
   }
+  const invalidV2 = {genomeVersion:2,biasGenes:true,hiddenNeurons:12,brainEvalVersion:2,weightMutationMode:"saturating",
+    genomeMinLength:100,genomeMaxLength:80,genomeInitMin:120,genomeInitMax:90};
+  const kept = save();
+  ok(init(invalidV2) === 0 && M.UTF8ToString(M._evo_last_error()) === "saturating mutation requires coherent positive genome lengths" && save() === kept,
+     "Restart v2 inverted genome ranges: deliberate coherent-length refusal keeps world");
+  const validV2 = {...invalidV2,genomeMinLength:16,genomeMaxLength:80,genomeInitMin:20,genomeInitMax:40};
+  const proposedV2 = mirror(validV2);
+  ok(init(validV2) === 1 && Object.keys(proposedV2).every(k => Object.is(proposedV2[k],configOf(M)[k])),
+     "Restart v2 coherent genome ranges: mirror equals real init");
   for (const radius of [-10001,-10000]) {
     const accepted = radius === -10000;
     ok(init({foodPatchRadius:radius}) === +accepted, "negative radius init " + radius);
@@ -1870,23 +1980,28 @@ async function reviewFixDiagnostics(module) {
     ["foreign array world", {format:"something.else",world:[100,100,80]}, "not an evo_boids checkpoint"],
     ["future format version", {format:"evo_boids.checkpoint",formatVersion:4,world:{w:100}}, "checkpoint format version must be 1, 2 or 3"]
   ];
-  for (const [mode,cfg] of [["v1",{}],["v2",{predatorBrain:true,predatorCount:1}],
-                            ["v3",{weightMutationMode:"saturating"}]]) {
+  for (const [mode,cfg] of [["v1",V1],["v2",{...V1,predatorBrain:true,predatorCount:1}],
+                            ["v3",{...V1,weightMutationMode:"saturating"}],
+                            ["v3 genome v2",{...V1,genomeVersion:2,brainEvalVersion:2,biasGenes:true,weightMutationMode:"saturating"}]]) {
     init(cfg); const cp = JSON.parse(save());
-    const dimensions = mode === "v3" ? "format 3: invalid world dimensions" : "bad world dimensions";
+    const strict = cp.formatVersion === 3;
+    const dimensions = strict ? "format 3: invalid world dimensions" : "bad world dimensions";
     for (const world of [undefined,null,[],"S1",100]) {
       const bad = structuredClone(cp);
       if (world === undefined) delete bad.world; else bad.world = world;
       cases.push([mode + " missing/nonobject world " + JSON.stringify(world),bad,
-                  mode === "v3" ? dimensions : "missing 'world'"]);
+                  strict ? dimensions : "missing 'world'"]);
     }
     for (const key of ["width","height"]) for (const value of [undefined,"100",null,[],{},true,.5,-.5,1.5]) {
       const bad = structuredClone(cp);
       if (value === undefined) delete bad.world[key]; else bad.world[key] = value;
       // Legacy accepts 1.5 as a dimension (truncates to 1); only format 3
       // requires whole numbers. The other cases have no usable dimension.
-      if (value === 1.5 && mode !== "v3") continue;
-      cases.push([mode + " invalid " + key + " " + JSON.stringify(value),bad,dimensions]);
+      if (value === 1.5 && !strict) continue;
+      // Round 8's authorized format-3 refusal names both field and value.
+      const message = strict && typeof value === "number" && !Number.isInteger(value)
+        ? key + " = " + value + ": must be a whole number" : dimensions;
+      cases.push([mode + " invalid " + key + " " + JSON.stringify(value),bad,message]);
     }
   }
   for (const [label,cp,message] of cases) {
@@ -1903,8 +2018,10 @@ async function deltaReviewSafety(module) {
   const save = () => M.UTF8ToString(M._evo_checkpoint());
   const load = cp => cstr(M, JSON.stringify(cp), p => M._evo_load_checkpoint(p));
   const error = () => M.UTF8ToString(M._evo_last_error());
-  for (const mode of ["legacy", "saturating"]) {
-    const cfg = mode === "legacy" ? {} : {weightMutationMode:mode};
+  for (const mode of ["legacy", "saturating", "genome v2"]) {
+    const cfg = mode === "genome v2"
+      ? {...V1,genomeVersion:2,brainEvalVersion:2,biasGenes:true,weightMutationMode:"saturating"}
+      : {...V1,weightMutationMode:mode};
     for (const [centre, expected] of [[100000007,60],[-100000007,40]]) {
       init({...cfg,toroidal:true,foodPatches:1,foodPatchRadius:0,targetFood:2,
             foodSpawnBase:2,foodSpawnAmp:0,minPopulation:0});
@@ -2018,12 +2135,18 @@ async function followupCi() {
 (async () => {
   /* each section on its own: one section's throw never hides the next (sections 3 and 4b go on section 2's page) */
   const run = async (name, f) => { try { return await f(); } catch (e) { ok(false, name + " threw: " + (e && e.stack || e)); return null; } };
+  if (process.argv.includes("--v2-refusals")) {
+    await run("reviewV2Refusals",reviewV2Refusals);
+    for (const w of workers) w.terminate();
+    process.exit(fails ? 1 : 0);
+  }
   await run("workerSet", workerSet);
+  await run("pageLegacyPolicy", pageLegacyPolicy);
   const G = await run("pageRules", pageRules);
   if (G) { await run("turboEdits", () => turboEdits(G)); await run("engineTrap", () => engineTrap(G)); }
   await run("startFailures", startFailures);
   for (const t of [reviewLoadBypass, reviewStoppedFence, reviewUnanswered, reviewHeldOrder, reviewFrameErrors, reviewRecord,
-                   reviewRounding, reviewRecordRule, reviewOverflow, reviewTrapsOutsideFrame, reviewResetWithdraws, reviewP3,
+                   reviewRounding, reviewRecordRule, reviewOverflow, reviewV2Refusals, reviewTrapsOutsideFrame, reviewResetWithdraws, reviewP3,
                    reviewTie, reviewCanonical, reviewReadbackTrap,
                    reviewTweakFlag, reviewAuthoritativeRevert, reviewNestedFence, reviewWorkerFatal, reviewNoSilentClamps,
                    reviewTurboStartThrows, reviewFirstDraw, reviewSeedKept,

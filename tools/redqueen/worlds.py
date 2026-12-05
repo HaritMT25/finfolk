@@ -1813,14 +1813,31 @@ def scan_zeros(root, wid, st, treatment, log_every=None):
 
 
 # ================================================================== engine
-def segment_args(world, sched, seg, start, ckpt_path=None, reseed=None):
+def supports_genome_policy(exe):
+    """Probe the executable's advertised CLI, including pre-v2 pinned engines."""
+    try:
+        r = subprocess.run([exe, "--help"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           stdin=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise WorldsError(f"engine --help failed: {e}") from e
+    if r.returncode != 0:
+        raise WorldsError(f"engine --help failed: exit {r.returncode}")
+    return re.search(rb"(?<![\w-])--genome-version(?=[\s=,\]]|$)", r.stdout + r.stderr) is not None
+
+
+def segment_args(world, sched, seg, start, ckpt_path=None, reseed=None, genome_policy_supported=False):
     args = ["--no-render", "--headless", str(total_steps(world, sched) - start), "--log-every", str(sched["log_every"]),
             "--flush-every", "1", "--checkpoint-every", str(sched["checkpoint_every"]),
             "--save-checkpoint", "ckpt/end.json", "--csv", f"{seg}/run.csv", "--wiring-log"]
     if world["predator_log"]:
         args.append("--predator-log")
     if ckpt_path is None:
-        return world["config_args"] + args
+        # The registry's arena JSON is a file input. Historical arenas do
+        # not declare a brain policy; preserve their v1 interpretation without
+        # changing the registered bytes or config_args stored in the registry.
+        policy = (["--genome-version", "1"] if genome_policy_supported and
+                  "--genome-version" not in world["config_args"] else [])
+        return world["config_args"] + policy + args
     if reseed is not None:      # (a fork branch's root segment only: technical resumes never reseed)
         return ["--load-checkpoint", ckpt_path, "--reseed-after-load", str(int(reseed))] + args
     return ["--load-checkpoint", ckpt_path] + args
@@ -1886,6 +1903,7 @@ class Supervisor:
     def __init__(self, root, reg, archive_root, exe, exe_sha, a, log):
         self.root, self.reg, self.sched = root, reg, reg["schedule"]
         self.archive_root, self.exe, self.exe_sha, self.a, self.log = archive_root, exe, exe_sha, a, log
+        self.genome_policy_supported = supports_genome_policy(exe)
         self.T = self.sched["total_steps"]       # (a history's; a fork branch has its own: self.Tw)
         self.ce = self.sched["checkpoint_every"]
         restart_records(root, repair=True)
@@ -2019,7 +2037,7 @@ class Supervisor:
         d = os.path.join(wdir(self.root, wid), "f1")
         shutil.rmtree(d, ignore_errors=True)
         mkdirs_durable(d)
-        args = segment_args(w, self.sched, "f1", 0)
+        args = segment_args(w, self.sched, "f1", 0, genome_policy_supported=self.genome_policy_supported)
         args[args.index("--headless") + 1] = "1"
         args[args.index("--save-checkpoint") + 1] = "f1/F1.json"
         args[args.index("--csv") + 1] = "f1/f1.csv"
@@ -2400,7 +2418,8 @@ class Supervisor:
             cpath = os.path.relpath(os.path.abspath(cpath), d)
         b = self.base(wid)
         args = segment_args(dict(w, total_steps=self.Teff(wid)), self.sched, seg, start, cpath,
-                            reseed=w["origin"]["seed"] if b and start == b and rec is None else None)
+                            reseed=w["origin"]["seed"] if b and start == b and rec is None else None,
+                            genome_policy_supported=self.genome_policy_supported)
         st["segments"].append({"name": seg, "start_frame": start, "resumed_from": cpath,
                                "resumed_accept": ({"segment": rec["segment"], "frame": rec["frame"],
                                                    "sha256": rec["sha256"]} if rec else None),
@@ -2706,6 +2725,7 @@ def f1(a, log):
     reconcile_restarts(root, reg, archive_root, log)     # (an interrupted restart completed before any write)
     exe, exe_sha = pin_binary(root, a.binary)
     sched = reg["schedule"]
+    genome_policy_supported = supports_genome_policy(exe)
     rc = 0
     eff = effective_worlds(root, reg)
     for w in reg["worlds"]:
@@ -2722,7 +2742,7 @@ def f1(a, log):
         if os.path.isdir(d):
             shutil.rmtree(d)
         mkdirs_durable(d)                    # (the worlds/, world and f1 directories, with their ancestors)
-        args = segment_args(w, sched, "f1", 0)
+        args = segment_args(w, sched, "f1", 0, genome_policy_supported=genome_policy_supported)
         args[args.index("--headless") + 1] = "1"
         args[args.index("--save-checkpoint") + 1] = "f1/F1.json"
         args[args.index("--csv") + 1] = "f1/f1.csv"

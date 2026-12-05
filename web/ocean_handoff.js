@@ -40,6 +40,10 @@
   var enc = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
   var dec = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8") : null;
 
+  /* Same check before every outgoing copy and before accepting an image. */
+  /** @param {OceanModule} M @returns {string} */
+  function saveError(M) { return M._oc_save_error ? cString(M, M._oc_save_error()) : ""; }
+
   /* the module's memory as it is now (never cache it across a call) */
   /** @param {OceanModule} M */
   function buffer(M) { return M.wasmMemory ? M.wasmMemory.buffer : M.HEAPU8.buffer; }
@@ -273,7 +277,8 @@
   }
   function cfgJson(cfg, repeats) {
     var keys = Object.keys(cfg || {}), more = repeats || [];
-    if (!keys.length && !more.length) return "";
+    // An empty supplied recipe is a legacy file, distinct from no recipe.
+    if (!keys.length && !more.length) return "{}";
     var s = literal(cfg || {});
     more.forEach(function (r) { s = s.slice(0, -1) + (s.length > 2 ? "," : "") + JSON.stringify(r.key) + ":" + literal(r.value) + "}"; });
     return s;
@@ -809,6 +814,8 @@
    * module whose image is not a world: a null world reads 0 × 0). */
   /** @param {OceanModule} M @returns {WorldNow} */
   function worldNow(M) {
+    var refusal = saveError(M);
+    if (refusal) throw new Error(refusal);
     M._oc_sync();
     var len = buffer(M).byteLength;
     var r = { w: M._oc_width(), h: M._oc_height(), d: M._oc_depth_max(), fish: M._oc_creature_count(), food: M._oc_food_count(),
@@ -906,7 +913,7 @@
               canGzip: canGzip, encodeWorld: encodeWorld, worldHeader: worldHeader, decodeWorld: decodeWorld, wholeImage: wholeImage,
               worldLimits: worldLimits, wasmMemoryMax: wasmMemoryMax, maxBody: maxBody, canon: canon, headerDigest: headerDigest, sealHeader: sealHeader,
               readWorld: readWorld, blobSource: blobSource, bytesSource: bytesSource, headerProblem: headerProblem,
-              worldNow: worldNow, worldExpect: worldExpect, worldMismatch: worldMismatch, probeWorld: probeWorld, CANCELLED: CANCELLED };
+              saveError: saveError, worldNow: worldNow, worldExpect: worldExpect, worldMismatch: worldMismatch, probeWorld: probeWorld, CANCELLED: CANCELLED };
   root.EvoOceanHandoff = api;
   if (typeof module === "object" && module && module.exports) module.exports = api;   /* node: the tests */
 })(typeof self !== "undefined" ? self : typeof window !== "undefined" ? window : globalThis);

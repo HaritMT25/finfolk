@@ -1,3 +1,4 @@
+#include "legacy_policy_fixture.hpp"
 // ocean_exp_tests.hpp — the ALIFE 2027 experiment instruments
 // (tools/ocean_eye_exp_support.hpp, protocol v2). Included by
 // tests/ocean_tests.cpp inside namespace ot (uses its Test, mkGene); eye build
@@ -44,7 +45,7 @@ inline void labelScene(int labelFrame, int q, float out[NUM_SENSES]) {
     auto rot = [q](Vec2 v) { for (int i = 0; i < q; ++i) v = {-v.y, v.x}; return v; };
     OceanConfig oc;
     oc.labelFrame = labelFrame;
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     initQuiet(w, 2027, 240.0f, oc, /*capture*/ true);
     const Vec2 P = {500.0f, 500.0f};
     auto at = [&](float dx, float dy) { const Vec2 d = rot({dx, dy}); return Vec2{P.x + d.x, P.y + d.y}; };
@@ -113,7 +114,7 @@ inline void testLabelFrame() {
                 OceanConfig oc;
                 oc.labelFrame = lf;
                 oc.steerFrame = 1;
-                OceanWorld w;
+                OceanWorld w = legacyFixtureWorld<OceanWorld>();
                 initQuiet(w, 3000 + h, 240.0f, oc);
                 const float a = 6.2831853f * (float)h / 8.0f + 0.2f;
                 const Vec2 f0 = {evomath::cosf(a), evomath::sinf(a)}, r0 = {-f0.y, f0.x};
@@ -144,7 +145,7 @@ inline void testLabelFrame() {
 inline void testLabelFrameNeutral() {
     Test t("label_frame_off");
     // labelFrame 0 written explicitly == absent: the same world and run, every section
-    OceanWorld a, b;
+    OceanWorld a = legacyFixtureWorld<OceanWorld>(); OceanWorld b = legacyFixtureWorld<OceanWorld>();
     std::string err;
     const bool ok = ofp::initWorld(a, 61, 900, 600, 240.0f, 80, R"({"predatorCount":2,"steerFrame":1})", err);
     const RandomGen ra = rng;
@@ -158,7 +159,7 @@ inline void testLabelFrameNeutral() {
     for (int s = 0; s < 200; ++s) b.update(0.016f);
     t.expect(fa == ofp::fingerprint(b), "labelFrame 0 changed the run (or its config hash)");
     // labelFrame 1 at init: only the config section differs at step 0
-    OceanWorld c, d;
+    OceanWorld c = legacyFixtureWorld<OceanWorld>(); OceanWorld d = legacyFixtureWorld<OceanWorld>();
     t.expect(ofp::initWorld(c, 62, 900, 600, 240.0f, 80, R"({"predatorCount":2,"labelFrame":1})", err) &&
                  ofp::initWorld(d, 62, 900, 600, 240.0f, 80, R"({"predatorCount":2})", err),
              "init: %s", err.c_str());
@@ -213,7 +214,7 @@ inline void testLabelMask() {
         const bool longRun = (&rc == &speed::kRich[0]);
         const int steps = longRun ? 40 : 10;
         const std::string json = withKeys(rc.json, R"("labelFrame":1,"steerFrame":1)");
-        OceanWorld base;
+        OceanWorld base = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(base, 78, 1920, 1080, 240.0f, 300, json.c_str(), err), "%s: %s", rc.name, err.c_str()))
             continue;
@@ -258,7 +259,7 @@ inline void testLabelMask() {
     };
     std::string cover;
     for (const Long& lc : longs) {
-        OceanWorld base;
+        OceanWorld base = legacyFixtureWorld<OceanWorld>();
         std::string err;
         if (!t.expect(ofp::initWorld(base, 2027, 1920, 1080, 240.0f, 300, lc.json.c_str(), err), "%s: %s", lc.name, err.c_str()))
             continue;
@@ -340,11 +341,11 @@ inline bool expWorld(Test& t, OceanWorld& w, unsigned seed, int W, int H, int po
 inline void testExpArmsShareInit() {
     Test t("exp_arms_init");
     const auto arms = expArms();
-    OceanWorld ref;
+    OceanWorld ref = legacyFixtureWorld<OceanWorld>();
     if (!expWorld(t, ref, 4242, 800, 600, 120, nullptr)) return;
     const ofp::Fingerprint f0 = ofp::fingerprint(ref);
     for (const ExpArm& a : arms) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         if (!expWorld(t, w, 4242, 800, 600, 120, &a)) continue;
         const ofp::Fingerprint f = ofp::fingerprint(w);
         t.expect(f.ctr == f0.ctr && f.fish == f0.fish && f.food == f0.food && f.pred == f0.pred && f.sig == f0.sig &&
@@ -365,7 +366,7 @@ inline void testExpArmsShareInit() {
 inline void testExpObserversNeutral() {
     Test t("exp_observers");
     const ExpArm c1 = expArms()[0];
-    OceanWorld a, b;
+    OceanWorld a = legacyFixtureWorld<OceanWorld>(); OceanWorld b = legacyFixtureWorld<OceanWorld>();
     if (!expWorld(t, a, 77, 900, 600, 150, &c1) || !expWorld(t, b, 77, 900, 600, 150, &c1)) return;
     alx::FpObserver fa, fb;
     fa.dense = fb.dense = true;
@@ -408,7 +409,7 @@ inline void testExpObserversNeutral() {
              d.auc, d.minPost, d.minPre);
     t.expect(a.totalFoodExpired > 0, "no food expired in 300 steps (the identity was not exercised)");
     // the spawn cap binding: 3 attempts a step, targetFood 20 (cap 40), foodLife 1 s
-    OceanWorld c;
+    OceanWorld c = legacyFixtureWorld<OceanWorld>();
     std::string err;
     if (t.expect(ofp::initWorld(c, 78, 600, 400, 240.0f, 60,
                                 R"({"foodSpawnBase":3,"foodSpawnAmp":0,"targetFood":20,"foodLife":1,"minPopulation":0})", err),
@@ -430,7 +431,7 @@ inline void testExpObserversNeutral() {
 inline void testExpBranches() {
     Test t("exp_branches");
     const ExpArm c1 = expArms()[0];
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     if (!expWorld(t, w, 91, 900, 600, 150, &c1)) return;
     for (int s = 0; s < 200; ++s) w.update(0.016f);
     std::vector<alx::BranchSpec> specs;

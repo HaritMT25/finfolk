@@ -113,7 +113,7 @@ bool applySet(OceanWorld& w, const LiveSet& s, bool unchecked) {
     SimConfig sc = w.cfg;
     OceanConfig oc = w.ocfg;
     std::string err;
-    if (!readOceanJson(json.c_str(), sc, oc, err)) return false;
+    if (!readOceanJson(json.c_str(), sc, oc, err, false)) return false;
     ofp::clampConfigLikeShim(sc);
     if (!unchecked && (!oceanConfigValid(oc) || !oceanSimConfigError(sc).empty() || !oceanTopologyError(sc, oc).empty()))
         return false;

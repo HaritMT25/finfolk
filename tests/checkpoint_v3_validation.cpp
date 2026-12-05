@@ -1,3 +1,4 @@
+#include "legacy_policy_fixture.hpp"
 #include <cstdint>
 #include <cstdlib>
 #include <new>
@@ -100,7 +101,7 @@ int main() {
     section("zero RNG streams");
     // Analysis settings belong to the receiving run, not the checkpoint.
     {
-        World restored;
+        World restored = legacyFixtureWorld<World>();
         auto& c = restored.cfg;
         c.reproLog = c.predatorLog = c.clusterMap = c.wiringLog = true;
         c.profile = c.captureActivations = c.clusterPca = true;
@@ -133,7 +134,7 @@ int main() {
         const std::string text = checkpoint::serialize(*g_world, "test");
         g_world->cfg.maxAge = savedAge;
         g_world->creatures[0].pos.x = savedX;
-        World restored;
+        World restored = legacyFixtureWorld<World>();
         const bool loaded = checkpoint::deserialize(text, restored, error);
         CHECK(loaded);
         if (loaded) {
@@ -162,7 +163,7 @@ int main() {
         CHECK(jsonm::Parser::parse(good, j, error));
         member(member(j, "config"), key) = number(2147483647);
         std::string text; jsonm::Writer w(text); emit(w, j);
-        World restored;
+        World restored = legacyFixtureWorld<World>();
         bool loaded = false;
         allocationBudget = 8 * 1024 * 1024;
         try { loaded = checkpoint::deserialize(text, restored, error); }

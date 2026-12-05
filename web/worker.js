@@ -300,5 +300,6 @@ function finishStop() {
    * before the checkpoint (the page re-baselines when it loads it) */
   if (Module._evo_rec_flush) { Module._evo_rec_flush(); takeRec(); }
   postRec();
-  postMessage({ type: "checkpoint", json: Module.UTF8ToString(Module._evo_checkpoint()) });
+  var json = Module.UTF8ToString(Module._evo_checkpoint());
+  postMessage({ type: "checkpoint", json: json, error: json ? "" : Module.UTF8ToString(Module._evo_last_error()) });
 }

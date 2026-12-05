@@ -941,3 +941,10 @@ the context file, §10.)
 ./evo_boids --headless 1000000 --name gyre_c0_mc --current 0 --current-mode gyre \
   --food-patches 6 --food-drift --gene-cost 0.01 --move-cost 0.00007 --min-speed 0 --seed 42 --log-every 2000 --no-render
 ```
+
+
+Fresh worlds use `genomeVersion=2`, evaluator 2, saturating weight mutation,
+12 hidden neurons, a maximum of 80 genes, and bias genes. `--genome-version 1`
+explicitly selects the legacy research policy (evaluator 1, wrap mutation, no bias).
+Other explicit policy flags remain subject to validation. Resume never converts
+brains; policy flags on `--load-checkpoint` remain refused.

@@ -1,3 +1,4 @@
+#include "legacy_policy_fixture.hpp"
 // Same source compiled against approved main and head; compare every field,
 // including caller-only members and brain-only values omitted by serialization.
 #include <bit>
@@ -18,7 +19,7 @@ int main() {
         // brain-off primer edge from the Round 3 resume fixture.
         for (int schema = 0; schema < (format == 3 ? 3 : 1); ++schema) {
             rng.seed(42);
-            World source;
+            World source = legacyFixtureWorld<World>();
             source.cfg.minPopulation = 0;
             source.cfg.targetFood = 4;
             source.cfg.predatorBrain = brain;
@@ -38,7 +39,7 @@ int main() {
             const auto pos = input.find(key) + key.size();
             input.replace(pos, 1, std::to_string(format));
             for (int destination : {0, 1, 2}) {
-                World world;
+                World world; // fresh destination deliberately uses the engine default
                 if (destination) {
                     world.cfg.predatorMutation = 2;
                     world.cfg.predatorTurnRate = 9;

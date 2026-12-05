@@ -91,7 +91,7 @@ function fail(err, what) {
   var msg = { type: "error", message: (what ? what + ": " : "") + String(err && err.message || err), totalSteps: totalSteps };
   var transfer = [];
   if (whole) {
-    try { postRows(); msg.mem = heap().slice(0); transfer.push(msg.mem); } catch (e) { delete msg.mem; }
+    try { postRows(); if (H.saveError(M)) throw new Error(H.saveError(M)); msg.mem = heap().slice(0); transfer.push(msg.mem); } catch (e) { delete msg.mem; }
   }
   rows = [];
   owns = false;
@@ -140,6 +140,9 @@ onmessage = function (e) {
   } else if (msg.cmd === "wiring") {
     if (!M || !owns) { postMessage({ type: "wiring", none: true }); return; }   /* no world here (yet, or any more) */
     try { postMessage(wiring()); } catch (err) { fail(err, "on the wiring"); }
+  } else if (msg.cmd === "saveSetup") {
+    if (!M || !H || !owns) { postMessage({ type: "saveSetup", id: msg.id, error: "Turbo is not running" }); return; }
+    guarded(function () { postMessage({ type: "saveSetup", id: msg.id, error: H.saveError(M) }); });
   } else if (msg.cmd === "snapshot") {
     /* Save world while Turbo runs: a copy of the world as it is now, between
      * two chunks (no step is part-way), and Turbo carries on. Every live
@@ -149,6 +152,8 @@ onmessage = function (e) {
     /* a world bigger than a world file may be on this device: said so, nothing copied */
     if (msg.maxBytes && heap().byteLength > msg.maxBytes) { postMessage({ type: "snapshot", id: msg.id, tooBig: heap().byteLength }); return; }
     /* no room for the copy: said so, and Turbo carries on with its world (nothing of it is lost: only the copy failed) */
+    var refusal = H.saveError(M);
+    if (refusal) { postMessage({ type: "snapshot", id: msg.id, error: refusal }); return; }
     var copy;
     try { copy = heap().slice(0); }
     catch (err) { postMessage({ type: "snapshot", id: msg.id, error: "there was no room for a copy of the world (" + String(err && err.message || err) + ")" }); return; }
@@ -243,6 +248,8 @@ function finishStop() {
   running = false;
   stopRequested = false;
   postRows();
+  var refusal = H.saveError(M);
+  if (refusal) { postMessage({ type: "memory", error: refusal, totalSteps: totalSteps }); return; }
   var copy = heap().slice(0);
   postMessage({ type: "memory", mem: copy, totalSteps: totalSteps }, [copy]);
 }

@@ -1,3 +1,4 @@
+#include "legacy_policy_fixture.hpp"
 #pragma once
 // ocean_sense_tests.hpp — the sensing scans' edges, pinned bit for bit,
 // included by tests/ocean_tests.cpp just before main (namespace ot: Test,
@@ -558,7 +559,7 @@ void testSenseEdges() {
         const bool labels = m.only == 0;
         // (1) The wrapped grid filter (Codex's counterexample).
         {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             world(w, 301, m, /*toroidal*/ true);
             const float fx = 62.17205810546875f, gx = 1882.1719970703125f;
             addQuiet(w, fx, 500.0f, 120.0f, east);
@@ -580,7 +581,7 @@ void testSenseEdges() {
         }
         // (2) The depth counterexample: fl(z − R) > food depth, dz rounds to −R.
         {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             world(w, 302, m, false);
             const float z = fromBits(0x42c80001u), fz = fromBits(0x36ffffffu);
             addQuiet(w, 600.0f, 500.0f, z, east);
@@ -601,7 +602,7 @@ void testSenseEdges() {
         // (3) Zero-distance winners. Food: a zero item first, then one 1 ulp
         // deeper, then one 5 away; and the reverse order.
         for (int rev = 0; rev < 2; ++rev) {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             world(w, 303, m, false);
             const float z = 120.0f, z1 = std::nextafter(z, 1000.0f);
             addQuiet(w, 600.0f, 500.0f, z, east);
@@ -619,7 +620,7 @@ void testSenseEdges() {
         // Neighbours: two fish at the viewer's own point; the first visited wins
         // (metric), the lower index (topological): both fish 1.
         for (int topo : {0, 1, 7}) {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             world(w, 304, m, false, topo);
             addQuiet(w, 600.0f, 500.0f, 120.0f, east);
             addQuiet(w, 600.0f, 500.0f, 120.0f, east, 10.0f, 30.0f);
@@ -640,7 +641,7 @@ void testSenseEdges() {
             t.expect(bitsOf(d2a) == 0x3f800001u && std::sqrt(d2a) == 1.0f, "fixture: d2a 0x%08x sqrt %.9g", bitsOf(d2a),
                      std::sqrt(d2a));
             for (int ba = 0; ba < 2; ++ba) {
-                OceanWorld w;
+                OceanWorld w = legacyFixtureWorld<OceanWorld>();
                 world(w, 305, m, false);
                 addQuiet(w, 650.0f, 450.0f, z, east);
                 if (!ba) { addFood(w, 651.0f, 450.0f, za); addFood(w, 650.0f, 451.0f, z); }
@@ -657,7 +658,7 @@ void testSenseEdges() {
             // first visited; topological: B, the smaller d², in either order.
             for (int topo : {0, 1, 2})
                 for (int ba = 0; ba < 2; ++ba) {
-                    OceanWorld w;
+                    OceanWorld w = legacyFixtureWorld<OceanWorld>();
                     world(w, 306, m, false, topo);
                     addQuiet(w, 650.0f, 450.0f, z, east);
                     if (!ba) { addQuiet(w, 651.0f, 450.0f, za, east, 10.0f); addQuiet(w, 650.0f, 451.0f, z, east, 90.0f); }
@@ -677,7 +678,7 @@ void testSenseEdges() {
         // counted. Bounded (R ahead) and across the seam (R behind, wrapped).
         for (int tor = 0; tor < 2; ++tor)
             for (int topo : {0, 3}) {
-                OceanWorld w;
+                OceanWorld w = legacyFixtureWorld<OceanWorld>();
                 world(w, 307, m, tor != 0, topo);
                 const float zFar = std::nextafter(220.0f, 1000.0f);
                 const float vx = tor ? 10.0f : 600.0f, rx = tor ? 1830.0f : 700.0f;   // the item / fish exactly R away
@@ -710,7 +711,7 @@ void testSenseEdges() {
         // (6) Ties across cells (bounded) and across the seam (toroidal).
         for (int tor = 0; tor < 2; ++tor)
             for (int topo : {0, 2}) {
-                OceanWorld w;
+                OceanWorld w = legacyFixtureWorld<OceanWorld>();
                 world(w, 308, m, tor != 0, topo);
                 // bounded: viewer (100, 100); index 0 at +10 (its own cell), index 1 at
                 // -10 (the column before: visited first). toroidal: viewer x 10;
@@ -737,7 +738,7 @@ void testSenseEdges() {
         // food item sits in it within R of the viewer, so all are kept by the
         // central image and are candidates again (rejected) in the +x image.
         {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             world(w, 312, m, /*toroidal*/ true);
             w.cfg.predatorPerception = 100.0f;   // every radius under min(W, H) / 2
             w.init(250, 250, 240.0f, 0);
@@ -762,7 +763,7 @@ void testSenseEdges() {
             const float qnan = std::numeric_limits<float>::quiet_NaN();
             for (int tor = 0; tor < 2; ++tor)
                 for (int bad = 0; bad < 5; ++bad) {
-                    OceanWorld w;
+                    OceanWorld w = legacyFixtureWorld<OceanWorld>();
                     world(w, 311, m, tor != 0);
                     addQuiet(w, tor ? 10.0f : 620.0f, tor ? 500.0f : 520.0f, 120.0f, east);
                     for (int j = 0; j < 5; ++j)
@@ -794,7 +795,7 @@ void testSenseEdges() {
             for (int tor = 0; tor < 2; ++tor)
                 for (int at = 0; at < 3; ++at)
                     for (int topo : {0, 1, 2, 7}) {
-                        OceanWorld w;
+                        OceanWorld w = legacyFixtureWorld<OceanWorld>();
                         world(w, 313, m, tor != 0, topo);
                         addQuiet(w, tor ? 10.0f : 620.0f, tor ? 500.0f : 520.0f, 120.0f, east);
                         const Nb order[3][3] = {{N, A, B}, {A, N, B}, {A, B, N}};
@@ -823,7 +824,7 @@ void testSenseEdges() {
         // kMouth·L) the nearest food; Z behind; N a NaN depth and S a NaN size,
         // both counted, neither the nearest. Visit order: S, Z, X, Y, N.
         for (int gate = 0; gate < 2; ++gate) {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             world(w, 309, m, false, 0, gate != 0);
             addQuiet(w, 600.0f, 500.0f, 120.0f, east);
             const float qnan = std::numeric_limits<float>::quiet_NaN();
@@ -854,7 +855,7 @@ void testSenseEdges() {
         // across the seam, through a translated image. The eye sees them at R
         // (proximity 0, size not).
         for (int tor = 0; tor < 2; ++tor) {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             world(w, 314, m, tor != 0);
             addQuiet(w, tor ? 10.0f : 600.0f, 500.0f, 120.0f, east);
             for (int j = 0; j < 5; ++j) addFood(w, tor ? 1830.0f : 700.0f, 500.0f, 120.0f);
@@ -877,7 +878,7 @@ void testSenseEdges() {
         // sees it at R too (in (12) the other four at R fill the bin), so a
         // strict R on either path shows in every mode.
         for (int tail = 0; tail < 2; ++tail) {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             world(w, 320, m, false);
             addQuiet(w, 600.0f, 500.0f, 120.0f, east);
             for (int k = 0; k < 3 + tail; ++k) addFood(w, 510.0f + (float)k, 500.0f, 120.0f);
@@ -896,7 +897,7 @@ void testSenseEdges() {
         // (13) The viewer alone: the grid lists it for its own query, and it is
         // never its own neighbour.
         for (int tor = 0; tor < 2; ++tor) {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             world(w, 315, m, tor != 0);
             addQuiet(w, tor ? 10.0f : 600.0f, 500.0f, 120.0f, east);
             std::snprintf(name, sizeof name, "alone %s (%s)", tor ? "wrapped" : "bounded", m.name);
@@ -910,7 +911,7 @@ void testSenseEdges() {
         // and 70 away (a NaN size: food, counted, not the nearest), ahead
         // bounded, behind across the seam.
         for (int tor = 0; tor < 2; ++tor) {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             world(w, 316, m, tor != 0, 0, /*mouthGate*/ true);
             const int v = addQuiet(w, tor ? 10.0f : 600.0f, 500.0f, 120.0f, east);
             w.creatures[v].bodySize = 1.0f;
@@ -936,7 +937,7 @@ void testSenseEdges() {
         // nearest item's direction on that axis; bounded and wrapped.
         for (int tor = 0; tor < 2; ++tor)
             for (int axis = 0; axis < 3; ++axis) {
-                OceanWorld w;
+                OceanWorld w = legacyFixtureWorld<OceanWorld>();
                 world(w, 317, m, tor != 0);
                 const float pz = 0.0f, nz = -0.0f;
                 addQuiet(w, axis == 0 ? pz : 600.0f, axis == 1 ? pz : 500.0f, axis == 2 ? pz : 120.0f, east);
@@ -955,7 +956,7 @@ void testSenseEdges() {
         // next step the survivor reaches it too (the grid rebuilt after the
         // erase sees nothing).
         for (int tor = 0; tor < 2; ++tor) {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             world(w, 318, m, tor != 0);
             const float dt = 0.016f;
             w.ocfg.foodLife = 2.0f * dt;
@@ -991,7 +992,7 @@ void testSenseEdges() {
         // (the stock stays two) and the scans see the survivor and the newborn.
         for (int replace = 0; replace < 2; ++replace)
             for (int tor = 0; tor < 2; ++tor) {
-                OceanWorld w;
+                OceanWorld w = legacyFixtureWorld<OceanWorld>();
                 world(w, 319, m, tor != 0);
                 const float dt = 0.016f;
                 w.cfg.pickupRadius = 0.0f;
@@ -1027,7 +1028,7 @@ void testSenseEdges() {
         // two steps the scans see the food where the step left it (position,
         // depth and, with the eye, contrast), bounded and wrapped.
         for (int tor = 0; tor < 2; ++tor) {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             OceanConfig oc;
 #ifdef EVO_OCEAN_EYE
             oc.eye = m.eye;
@@ -1064,7 +1065,7 @@ void testSenseEdges() {
     // starts exactly 30 deeper and sinks (its moved depth is out), fish 6 is
     // exactly 30 deeper and has not stepped (in).
     for (int eyeOn = 0; eyeOn < (kOceanHasEye ? 2 : 1); ++eyeOn) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         world(w, 310, kEyeModes[std::min<std::size_t>((std::size_t)eyeOn, std::size(kEyeModes) - 1)], false);
         const float z = 120.0f;
         addQuiet(w, 699.5f, 500.0f, z, east);                       // 0
@@ -1134,7 +1135,7 @@ void testSenseEdges() {
     // summed in the visit order. The fixture is one where some other order of the same
     // five terms gives other bits, so the order is what is being checked.
     for (int only = 0; only < 2; ++only) {
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         world(w, 311, {1, kEyeCodeSummed, only, "summed"}, false);
         const Vec2 P = {600.0f, 500.0f};
         const float z = 120.0f;
@@ -1224,7 +1225,7 @@ void testSenseRef(int labelFrame = 0) {
         oc.mouthGate = gate;
         oc.kMouth = pick(2) ? 1.2f : 1.0f;
         oc.labelFrame = labelFrame;
-        OceanWorld w;
+        OceanWorld w = legacyFixtureWorld<OceanWorld>();
         initQuiet(w, 400 + sc, 240.0f, oc, /*capture*/ true, tor);
         w.cfg.maxNeighbors = topo;
         const float W = 1920.0f, H = 1080.0f, D = 240.0f;

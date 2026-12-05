@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix='genome_v2_transplant_compat.') as temp:
             def run(args):
                 p = subprocess.run([str(engine), *args], cwd=work, capture_output=True)
                 assert p.returncode == 0, (args, p.returncode, p.stderr)
-            run(['--no-render', '--headless', '1', '--population', '3', '--min-pop', '0',
+            run(['--genome-version', '1', '--no-render', '--headless', '1', '--population', '3', '--min-pop', '0',
                  '--seed', '42', '--name', 'prey', '--save-checkpoint', 'prey.json'])
             # Exact reviewer command; frozen-newborn adds only its assay flag.
             args = ['--no-render', '--load-checkpoint', 'prey.json', '--predators-from', 'random',

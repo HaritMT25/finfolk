@@ -220,7 +220,7 @@ else()
 endif()
 add_test(NAME classic_checkpoint_numbers COMMAND classic_checkpoint_numbers)
 
-foreach(g2_target genome_v2_codec genome_v2_tests genome_v2_frontend genome_v2_resume_compat genome_v2_config_compat)
+foreach(g2_target genome_v2_defaults genome_v2_codec genome_v2_tests genome_v2_frontend genome_v2_resume_compat genome_v2_config_compat)
     add_executable(${g2_target} tests/${g2_target}.cpp)
     target_link_libraries(${g2_target} PRIVATE evo_core)
     add_test(NAME ${g2_target} COMMAND ${g2_target})

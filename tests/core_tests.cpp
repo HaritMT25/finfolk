@@ -1,3 +1,4 @@
+#include "legacy_policy_fixture.hpp"
 // Core unit tests — deliberately depend ONLY on src/core/*.
 // They include no SFML and link no SFML; if this target builds and runs,
 // the simulation is genuinely decoupled from the rendering library.
@@ -513,7 +514,7 @@ static void test_world_invariants() {
     std::printf("world invariants (1000 steps)...\n");
     rng.seed(12345u); // reproducible run
 
-    World w;
+    World w = legacyFixtureWorld<World>();
     w.init(640, 480, 80);
 
     const std::size_t initialFood = w.food.size();
@@ -553,7 +554,7 @@ static void test_predator() {
     //     inside the world, and the default path spawns none.
     {
         rng.seed(7u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.predatorCount = 5;
         w.init(640, 480, 30);
         CHECK(w.predators.size() == 5u);
@@ -565,7 +566,7 @@ static void test_predator() {
         }
         CHECK(predPosSane);
 
-        World wNone;                 // default cfg.predatorCount == 0
+        World wNone = legacyFixtureWorld<World>();                 // default cfg.predatorCount == 0
         wNone.init(640, 480, 30);
         CHECK(wNone.predators.empty());
     }
@@ -574,7 +575,7 @@ static void test_predator() {
     //     true partition of totalDeaths (predation == 0 here).
     {
         rng.seed(99u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.init(640, 480, 80);
         for (int s = 0; s < 600; ++s) w.update(0.016f);
         CHECK(w.totalDeathsPredation == 0);
@@ -588,7 +589,7 @@ static void test_predator() {
     //     predation; capture radius widened so the test isn't seed-fragile.
     {
         rng.seed(2024u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.predatorCount        = 8;
         w.cfg.minPopulation        = 0;
         w.cfg.predatorCaptureRadius = 25.0f;
@@ -617,7 +618,7 @@ static void test_predator() {
     // (4) predator_align sign convention, exercised through computeStats. One
     //     prey, one predator due east of it (within the prey's perception 80).
     {
-        World w;                       // default cfg (perception 80, no current)
+        World w = legacyFixtureWorld<World>();                       // default cfg (perception 80, no current)
         w.init(640, 480, 0);
         w.creatures.clear();
         w.predators.clear();
@@ -654,7 +655,7 @@ static void test_predator() {
 static void test_schooling_metric() {
     std::printf("schooling metric...\n");
     auto stats_of = [](std::vector<Creature> cs) {
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.init(640, 480, 0);          // default perception 80, no predators/current
         w.creatures = std::move(cs);
         return computeStats(w);
@@ -698,7 +699,7 @@ static void test_predator_economy() {
     //     prey present and captures happening.
     {
         rng.seed(7u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.predatorCount = 4;
         w.cfg.predatorEconomy = false;            // Stage A
         w.cfg.predatorNewbornEnergy = 30.0f;
@@ -721,7 +722,7 @@ static void test_predator_economy() {
     //     count. (min-pop 0 so the reseed never injects prey to feed them.)
     {
         rng.seed(11u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.predatorCount = 5;
         w.cfg.predatorEconomy = true;
         w.cfg.predatorMetabolism = 2.0f;
@@ -744,7 +745,7 @@ static void test_predator_economy() {
     //     newbornEnergy. Thresholds chosen so neither re-breeds on later steps.
     {
         rng.seed(13u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.predatorCount = 1;
         w.cfg.predatorEconomy = true;
         w.cfg.predatorMetabolism = 2.0f;
@@ -773,7 +774,7 @@ static void test_predator_economy() {
     //     one step's burn. Repro threshold high so the meal doesn't trigger a birth.
     {
         rng.seed(17u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.predatorCount = 0;                  // we place the predator by hand
         w.cfg.predatorEconomy = true;
         w.cfg.predatorMetabolism = 2.0f;
@@ -815,7 +816,7 @@ static void test_inspection_and_cluster() {
     // (1) Stable ids: every creature gets a unique non-zero id; counter advances.
     {
         rng.seed(3u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.init(640, 480, 60);
         std::set<std::uint64_t> ids;
         for (const auto& c : w.creatures) { CHECK(c.id != 0); ids.insert(c.id); }
@@ -840,7 +841,7 @@ static void test_inspection_and_cluster() {
     //     ON populates them (position sensors are non-zero for any creature).
     {
         rng.seed(5u);
-        World w;                                          // captureActivations defaults false
+        World w = legacyFixtureWorld<World>();                                          // captureActivations defaults false
         w.init(640, 480, 40);
         for (int s = 0; s < 5; ++s) w.update(0.016f);
         bool anyNonZeroOff = false;
@@ -849,7 +850,7 @@ static void test_inspection_and_cluster() {
         CHECK(!anyNonZeroOff);                            // stayed inert
 
         rng.seed(5u);
-        World w2;
+        World w2 = legacyFixtureWorld<World>();
         w2.cfg.captureActivations = true;
         w2.init(640, 480, 40);
         for (int s = 0; s < 5; ++s) w2.update(0.016f);
@@ -863,7 +864,7 @@ static void test_inspection_and_cluster() {
     //     RAM bound holds via decimation (stride doubles past the cap).
     {
         rng.seed(6u);
-        World w;                                          // clusterMap defaults false
+        World w = legacyFixtureWorld<World>();                                          // clusterMap defaults false
         w.cfg.metabolicRate = 50.0f;                      // starve fast => many deaths
         w.cfg.minPopulation = 0;                          // let them actually die off/reseed-free
         w.init(640, 480, 80);
@@ -872,7 +873,7 @@ static void test_inspection_and_cluster() {
         CHECK(w.totalDeathsLogged_ == 0);
 
         rng.seed(6u);
-        World w2;
+        World w2 = legacyFixtureWorld<World>();
         w2.cfg.metabolicRate = 50.0f;
         w2.cfg.minPopulation = 0;
         w2.cfg.clusterMap = true;
@@ -931,7 +932,7 @@ static void test_analysis_v012() {
     //     so the set of distinct lineages never exceeds the number of founders.
     {
         rng.seed(21u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.minPopulation = 0;           // no reseed founders mid-run
         w.init(640, 480, 50);
         std::set<std::uint64_t> founders;
@@ -947,7 +948,7 @@ static void test_analysis_v012() {
     //     one sensor source makes that sensor's fraction 1 in a singleton population.
     {
         rng.seed(22u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.minPopulation = 0;
         w.init(640, 480, 0);
         w.creatures.clear();
@@ -1198,7 +1199,7 @@ static void test_topological_neighbors() {
 
     auto runWorld = [](int maxNeighbors, int steps, unsigned seed) {
         rng.seed(seed);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.maxNeighbors = maxNeighbors;
         w.init(600, 600, 400);            // small dense world => many neighbours in range
         for (int i = 0; i < steps; ++i) w.update(0.016f);
@@ -1236,10 +1237,10 @@ static void test_topological_neighbors() {
 #ifdef EVO_DETERMINISTIC
     {
         rng.seed(7u);
-        World huge; huge.cfg.maxNeighbors = MAX_TOPOLOGICAL_NEIGHBORS;
+        World huge = legacyFixtureWorld<World>(); huge.cfg.maxNeighbors = MAX_TOPOLOGICAL_NEIGHBORS;
         huge.init(1200, 1200, 60); huge.update(0.016f);
         rng.seed(7u);
-        World all;  all.cfg.maxNeighbors = 0;
+        World all = legacyFixtureWorld<World>();  all.cfg.maxNeighbors = 0;
         all.init(1200, 1200, 60);  all.update(0.016f);
 
         CHECK(huge.creatures.size() == all.creatures.size());
@@ -1427,7 +1428,7 @@ static void test_checkpoint() {
         const int WARM = 220, AFTER = 140;
 
         rng.seed(31415u);
-        World a;
+        World a = legacyFixtureWorld<World>();
         configureRichWorld(a);
         a.init(900, 700, 260);
         for (int i = 0; i < WARM; ++i) a.update(0.016f);
@@ -1444,7 +1445,7 @@ static void test_checkpoint() {
         rng.seed(777u);
         for (int i = 0; i < 137; ++i) (void)rng.unit();
 
-        World b;
+        World b = legacyFixtureWorld<World>();
         std::string err;
         CHECK(checkpoint::deserialize(blob, b, err));
         if (!err.empty()) std::printf("  load error: %s\n", err.c_str());
@@ -1461,7 +1462,7 @@ static void test_checkpoint() {
 
         // saving the reloaded world reproduces the same bytes
         rng.seed(555u);
-        World c1;
+        World c1 = legacyFixtureWorld<World>();
         CHECK(checkpoint::deserialize(blob, c1, err));
         CHECK(checkpoint::serialize(c1, "test") == blob);
     }
@@ -1469,7 +1470,7 @@ static void test_checkpoint() {
     // --- resuming with EDITED settings applies them and stays stable ---
     {
         rng.seed(2718u);
-        World a;
+        World a = legacyFixtureWorld<World>();
         configureRichWorld(a);
         a.init(800, 600, 200);
         for (int i = 0; i < 120; ++i) a.update(0.016f);
@@ -1482,7 +1483,7 @@ static void test_checkpoint() {
         CHECK(at != std::string::npos);
         blob.replace(at, from.size(), to);
 
-        World b;
+        World b = legacyFixtureWorld<World>();
         std::string err;
         CHECK(checkpoint::deserialize(blob, b, err));
         CHECK(b.cfg.metabolicRate == 4.5f);
@@ -1495,7 +1496,7 @@ static void test_checkpoint() {
 
     // --- corrupt / foreign files are rejected, not half-loaded ---
     {
-        World w;
+        World w = legacyFixtureWorld<World>();
         std::string err;
         CHECK(!checkpoint::deserialize("{}", w, err));
         CHECK(!checkpoint::deserialize("not json at all", w, err));
@@ -1561,7 +1562,7 @@ static void test_toroidal() {
     for (int mode = 0; mode < 2; ++mode) {
         const bool tor = (mode == 1);
         rng.seed(55011u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.toroidal = tor;
         w.cfg.captureActivations = true;
         w.cfg.minPopulation = 0;
@@ -1583,7 +1584,7 @@ static void test_toroidal() {
     for (int mode = 0; mode < 2; ++mode) {
         const bool tor = (mode == 1);
         rng.seed(55012u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.toroidal = tor;
         w.cfg.minPopulation = 0;
         w.init(800, 600, 0);
@@ -1606,14 +1607,14 @@ static void test_toroidal() {
             w.init(900, 700, 260);
             for (int i = 0; i < 150; ++i) w.update(0.016f);
         };
-        World a;
+        World a = legacyFixtureWorld<World>();
         runWorld(a);
         const std::string blob = checkpoint::serialize(a, "test");
         for (int i = 0; i < 100; ++i) a.update(0.016f);
         const std::uint64_t uninterrupted = deepFingerprint(a);
 
         rng.seed(999u); (void)rng.unit();        // scramble the global stream
-        World b;
+        World b = legacyFixtureWorld<World>();
         std::string err;
         CHECK(checkpoint::deserialize(blob, b, err));
         CHECK(b.cfg.toroidal);                    // flag round-trips
@@ -1772,13 +1773,13 @@ static void test_reproductive_isolation() {
     {
         const int STEPS = 400;
         rng.seed(24680u);
-        World off;
+        World off = legacyFixtureWorld<World>();
         off.cfg.minPopulation = 0;
         off.init(900, 700, 220);
         for (int i = 0; i < STEPS; ++i) off.update(0.016f);
 
         rng.seed(24680u);
-        World wide;
+        World wide = legacyFixtureWorld<World>();
         wide.cfg.minPopulation = 0;
         wide.cfg.reproMaxDistance = 1.0e6f;
         wide.init(900, 700, 220);
@@ -1797,7 +1798,7 @@ static void test_reproductive_isolation() {
     {
         const int STEPS = 400;
         rng.seed(24680u);
-        World tight;
+        World tight = legacyFixtureWorld<World>();
         tight.cfg.minPopulation = 0;
         tight.cfg.reproMaxDistance = 0.5f;   // far below any random pair distance
         tight.init(900, 700, 220);
@@ -1814,7 +1815,7 @@ static void test_reproductive_isolation() {
     {
         const int STEPS = 400;
         rng.seed(13579u);
-        World two;
+        World two = legacyFixtureWorld<World>();
         two.cfg.minPopulation = 0;
         two.cfg.reproMaxDistance = 0.5f;
         two.init(900, 700, 220);
@@ -1836,7 +1837,7 @@ static void test_reproductive_isolation() {
         std::uint64_t fp[2] = {0, 0};
         for (int rep = 0; rep < 2; ++rep) {
             rng.seed(50505u);
-            World w;
+            World w = legacyFixtureWorld<World>();
             configureRichWorld(w);           // predators, currents, patches too
             w.cfg.reproMaxDistance = 18.0f;  // a threshold that actually bites
             w.init(900, 700, 240);
@@ -1850,19 +1851,19 @@ static void test_reproductive_isolation() {
     // --- the gate survives a checkpoint round trip ---
     {
         rng.seed(60606u);
-        World a;
+        World a = legacyFixtureWorld<World>();
         a.cfg.reproMaxDistance = 16.5f;
         a.init(900, 700, 200);
         for (int i = 0; i < 120; ++i) a.update(0.016f);
         const std::string blob = checkpoint::serialize(a, "test");
-        World b;
+        World b = legacyFixtureWorld<World>();
         std::string err;
         CHECK(checkpoint::deserialize(blob, b, err));
         CHECK(b.cfg.reproMaxDistance == 16.5f);
 
         // A checkpoint written before v0.21.0 has no such key; loading it must
         // leave the gate off rather than inventing a value.
-        World c;
+        World c = legacyFixtureWorld<World>();
         c.cfg.reproMaxDistance = -1.0f;
         std::string legacy = blob;
         const std::string key = "\"reproMaxDistance\":16.5,";
@@ -1932,7 +1933,7 @@ static void test_repro_graph() {
 #ifdef EVO_DETERMINISTIC
     {
         rng.seed(80808u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.reproWindow = 64;
         w.cfg.minPopulation = 0;
         w.init(900, 700, 240);
@@ -1950,7 +1951,7 @@ static void test_repro_graph() {
     // and eviction: a broken cursor advance would keep the bridge below alive
     // forever while every other test here still passed.
     {
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.reproWindow = 4;
         w.cfg.reproMinCluster = 3;
         Creature ca, cb;
@@ -1971,7 +1972,7 @@ static void test_repro_graph() {
     {
         const int STEPS = 600;
         rng.seed(24680u);
-        World mixed;
+        World mixed = legacyFixtureWorld<World>();
         mixed.cfg.minPopulation = 0;
         mixed.init(900, 700, 220);
         for (int i = 0; i < STEPS; ++i) mixed.update(0.016f);
@@ -1989,7 +1990,7 @@ static void test_repro_graph() {
 #endif
 
         rng.seed(24680u);
-        World sterile;
+        World sterile = legacyFixtureWorld<World>();
         sterile.cfg.minPopulation = 0;
         sterile.cfg.reproMaxDistance = 0.5f;   // nobody can breed
         sterile.init(900, 700, 220);
@@ -2004,7 +2005,7 @@ static void test_repro_graph() {
 #ifdef EVO_DETERMINISTIC
     {
         rng.seed(31415u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.reproLog = true;
         w.cfg.reproLogMax = 32;                  // tiny, to force several halvings
         w.cfg.minPopulation = 0;
@@ -2034,7 +2035,7 @@ static void test_repro_graph() {
         const int STEPS = 400;
         auto fingerprintWith = [](int window, bool logOn) {
             rng.seed(70707u);
-            World w;
+            World w = legacyFixtureWorld<World>();
             w.cfg.minPopulation = 0;
             w.cfg.reproWindow = window;
             w.cfg.reproLog = logOn;
@@ -2055,7 +2056,7 @@ static void test_repro_graph() {
         std::uint64_t fp[2] = {0, 0};
         for (int rep = 0; rep < 2; ++rep) {
             rng.seed(90909u);
-            World w;
+            World w = legacyFixtureWorld<World>();
             w.cfg.minPopulation = 0;
             w.cfg.reproLog = true;
             w.init(900, 700, 240);
@@ -2080,7 +2081,7 @@ static void test_repro_graph() {
     // a resume starts the window empty ---
     {
         rng.seed(42424u);
-        World a;
+        World a = legacyFixtureWorld<World>();
         a.cfg.reproWindow = 777;
         a.cfg.reproMinCluster = 5;
         a.init(900, 700, 200);
@@ -2090,7 +2091,7 @@ static void test_repro_graph() {
         // Round trip — into a World that has ALREADY RUN, which is exactly the
         // case that catches stale pairing state surviving a load.
         rng.seed(11111u);
-        World b;
+        World b = legacyFixtureWorld<World>();
         b.cfg.minPopulation = 0;
         b.init(900, 700, 220);
         for (int i = 0; i < 900; ++i) b.update(0.016f);
@@ -2105,7 +2106,7 @@ static void test_repro_graph() {
 
         // A checkpoint written before v0.22.0 has neither key; loading it must
         // fall back to the defaults rather than inventing values.
-        World c;
+        World c = legacyFixtureWorld<World>();
         std::string legacy = blob;
         for (const std::string key : {std::string("\"reproWindow\":777,"),
                                       std::string("\"reproMinCluster\":5,")}) {
@@ -2336,7 +2337,7 @@ static void test_body_model() {
     auto firstGeneration = [](unsigned seed, float size, float elong, float mut,
                               int maxSteps, std::vector<Creature>& out) {
         rng.seed(seed);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.minPopulation = 0;      // no reseeded founders to confuse identity
         w.cfg.bodyModel = true;
         w.cfg.bodyMutation = mut;
@@ -2407,7 +2408,7 @@ static void test_body_model() {
     {
         const float M = 0.05f;                  // mutation half-width
         rng.seed(9091u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.minPopulation = 0;                // no reseeded founders back at 1.0/1.0
         w.cfg.bodyModel = true;
         w.cfg.bodyMutation = M;
@@ -2508,7 +2509,7 @@ static void test_body_model() {
     // --- 2. clamps: hand-built parents at the extremes -------------------
     {
         rng.seed(24601u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.minPopulation = 0;
         w.cfg.bodyModel = true;
         w.cfg.bodyMutation = 5.0f;    // far wider than the entire legal range
@@ -2537,7 +2538,7 @@ static void test_body_model() {
     {
         auto runFp = [](bool on, float mut, bool tri = false) {
             rng.seed(80808u);
-            World w;
+            World w = legacyFixtureWorld<World>();
             w.cfg.bodyModel = on;
             w.cfg.bodyMutation = mut;
             w.cfg.triangularMotion = tri;
@@ -2596,7 +2597,7 @@ static void test_body_model() {
         };
         auto elongFp = [&](float elong, bool tri, std::size_t& pop) {
             rng.seed(51413u);
-            World w;
+            World w = legacyFixtureWorld<World>();
             w.cfg.minPopulation = 0;       // reseeded founders would re-enter at 1.0
             w.cfg.bodyModel = true;
             w.cfg.bodyMutation = 0.0f;     // the population never leaves the founder body
@@ -2623,7 +2624,7 @@ static void test_body_model() {
     // --- 5. with the flag on, bodies actually spread ---------------------
     {
         rng.seed(20260727u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.bodyModel = true;
         w.cfg.bodyMutation = 0.1f;
         w.init(1200, 900, 240);
@@ -2647,7 +2648,7 @@ static void test_body_model() {
 
         // Same world with the flag off must stay frozen at the founder body.
         rng.seed(20260727u);
-        World off;
+        World off = legacyFixtureWorld<World>();
         off.init(1200, 900, 240);
         for (int i = 0; i < 1200; ++i) off.update(0.016f);
         CHECK(off.totalBirths > 0);
@@ -2660,7 +2661,7 @@ static void test_body_model() {
     // --- 6. checkpoints: round trip, legacy files, and length checking ---
     {
         rng.seed(60607u);
-        World a;
+        World a = legacyFixtureWorld<World>();
         a.cfg.bodyModel = true;
         a.cfg.bodyMutation = 0.25f;
         a.init(900, 700, 200);
@@ -2671,7 +2672,7 @@ static void test_body_model() {
         CHECK(varied);            // the round trip must have something to carry
 
         const std::string blob = checkpoint::serialize(a, "test");
-        World b;
+        World b = legacyFixtureWorld<World>();
         std::string err;
         CHECK(checkpoint::deserialize(blob, b, err));
         CHECK(b.cfg.bodyModel);
@@ -2697,7 +2698,7 @@ static void test_body_model() {
         CHECK(legacy.find("bodySize") == std::string::npos);
         CHECK(legacy.find("bodyElong") == std::string::npos);
         CHECK(legacy.find("bodyModel") == std::string::npos);
-        World c;
+        World c = legacyFixtureWorld<World>();
         std::string err2;
         CHECK(checkpoint::deserialize(legacy, c, err2));
         CHECK(!c.cfg.bodyModel);
@@ -2719,7 +2720,7 @@ static void test_body_model() {
             const size_t end   = truncated.find(']', at);
             CHECK(comma != std::string::npos && end != std::string::npos && comma < end);
             if (comma < end) truncated.erase(comma, end - comma);   // keep one element
-            World d;
+            World d = legacyFixtureWorld<World>();
             std::string err3;
             CHECK(!checkpoint::deserialize(truncated, d, err3));
         }
@@ -2730,7 +2731,7 @@ static void test_body_model() {
         for (const char* key : {"bodySize", "bodyElong"}) {
             std::string half = blob;
             CHECK(eraseJsonArray(half, key));
-            World e;
+            World e = legacyFixtureWorld<World>();
             std::string err4;
             CHECK(!checkpoint::deserialize(half, e, err4));
         }
@@ -2752,7 +2753,7 @@ static void test_body_model() {
                 CHECK(stop != std::string::npos);
                 if (stop == std::string::npos) continue;
                 poisoned.replace(first, stop - first, bad);   // first creature only
-                World e;
+                World e = legacyFixtureWorld<World>();
                 std::string err5;
                 CHECK(!checkpoint::deserialize(poisoned, e, err5));
             }
@@ -2772,14 +2773,14 @@ static void test_body_model() {
                 const size_t at2 = poisoned.find(kc);
                 if (at2 == std::string::npos) continue;
                 poisoned.replace(at2, kc.size(), std::string("\"bodyMutation\":") + bad);
-                World e;
+                World e = legacyFixtureWorld<World>();
                 std::string err6;
                 CHECK(!checkpoint::deserialize(poisoned, e, err6));
                 CHECK(!err6.empty());       // a refusal must say why
             }
             // ...and the untouched blob still loads, so the guard is not just
             // rejecting everything.
-            World good;
+            World good = legacyFixtureWorld<World>();
             std::string err7;
             CHECK(checkpoint::deserialize(blob, good, err7));
             CHECK(bitEq(good.cfg.bodyMutation, 0.25f));
@@ -2794,7 +2795,7 @@ static void test_body_model() {
 #ifdef EVO_DETERMINISTIC
     {
         rng.seed(1357911u);
-        World a;
+        World a = legacyFixtureWorld<World>();
         configureRichWorld(a);
         a.cfg.bodyModel = true;
         a.cfg.bodyMutation = 0.2f;
@@ -2805,7 +2806,7 @@ static void test_body_model() {
         for (int i = 0; i < 200; ++i) a.update(0.016f);
         const std::uint64_t uninterrupted = deepFingerprint(a);
 
-        World b;
+        World b = legacyFixtureWorld<World>();
         std::string err;
         CHECK(checkpoint::deserialize(blob, b, err));
         CHECK(deepFingerprint(b) == atSave);
@@ -2931,7 +2932,7 @@ static void test_repro_mitigations() {
     // founder at init; once insertions have happened, some are not.
     {
         rng.seed(24680u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.minPopulation = 0;
         w.init(900, 700, 220);
         bool allFounders = true;
@@ -2957,7 +2958,7 @@ static void test_repro_mitigations() {
         const int STEPS = 600;
         auto fingerprintOf = [&](float T, float W, float G, long long& births) {
             rng.seed(24680u);
-            World w;
+            World w = legacyFixtureWorld<World>();
             w.cfg.minPopulation = 0;
             w.cfg.reproMaxDistance = T;
             w.cfg.reproSoftWidth   = W;
@@ -2991,7 +2992,7 @@ static void test_repro_mitigations() {
     {
         const int STEPS = 600;
         rng.seed(24680u);
-        World soft;
+        World soft = legacyFixtureWorld<World>();
         soft.cfg.minPopulation = 0;
         soft.cfg.reproMaxDistance = 8.0f;
         soft.cfg.reproSoftWidth = 12.0f;
@@ -3003,7 +3004,7 @@ static void test_repro_mitigations() {
         CHECK(soft.totalGraceBirths == 0);   // grace is off
 
         rng.seed(24680u);
-        World hard;
+        World hard = legacyFixtureWorld<World>();
         hard.cfg.minPopulation = 0;
         hard.cfg.reproMaxDistance = 8.0f;
         hard.init(900, 700, 220);
@@ -3015,7 +3016,7 @@ static void test_repro_mitigations() {
     {
         const int STEPS = 600;
         rng.seed(24680u);
-        World graced;
+        World graced = legacyFixtureWorld<World>();
         graced.cfg.minPopulation = 0;
         graced.cfg.reproMaxDistance = 8.0f;
         graced.cfg.reproGracePeriod = 10000.0f;   // every founder, all run
@@ -3030,7 +3031,7 @@ static void test_repro_mitigations() {
         // Same threshold without grace: nothing at all (the control for the
         // claim above — 8 is far below the live set's own pair distance).
         rng.seed(24680u);
-        World hard;
+        World hard = legacyFixtureWorld<World>();
         hard.cfg.minPopulation = 0;
         hard.cfg.reproMaxDistance = 8.0f;
         hard.init(900, 700, 220);
@@ -3039,7 +3040,7 @@ static void test_repro_mitigations() {
 
         // A plain hard-gated run attributes nothing, however much it breeds.
         rng.seed(24680u);
-        World plain;
+        World plain = legacyFixtureWorld<World>();
         plain.cfg.minPopulation = 0;
         plain.cfg.reproMaxDistance = 18.0f;
         plain.init(900, 700, 220);
@@ -3057,7 +3058,7 @@ static void test_repro_mitigations() {
         const int STEPS = 600;
         auto richRun = [&](float W, float G) {
             rng.seed(50505u);
-            World w;
+            World w = legacyFixtureWorld<World>();
             configureRichWorld(w);
             w.cfg.reproMaxDistance = 16.0f;
             w.cfg.reproSoftWidth   = W;
@@ -3086,7 +3087,7 @@ static void test_repro_mitigations() {
     // the && mutant, so the threshold below separates them cleanly.
     {
         rng.seed(24680u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.minPopulation = 0;
         w.cfg.reproMaxDistance = 13.0f;
         w.cfg.reproGracePeriod = 60.0f;
@@ -3104,7 +3105,7 @@ static void test_repro_mitigations() {
     // see this — below the breeding floor soft == births by construction.)
     {
         rng.seed(4242u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         configureRichWorld(w);
         w.cfg.reproMaxDistance = 18.0f;
         w.cfg.reproSoftWidth   = 4.0f;
@@ -3124,7 +3125,7 @@ static void test_repro_mitigations() {
     {
         auto run = [&](float W, float G, std::string* rngStateOut) {
             rng.seed(13579u);
-            World w;
+            World w = legacyFixtureWorld<World>();
             w.cfg.minPopulation    = 0;
             w.cfg.reproMaxDistance = 1.0e6f;
             w.cfg.reproSoftWidth   = W;
@@ -3159,7 +3160,7 @@ static void test_repro_mitigations() {
     // --- checkpoint: config keys and both counters survive a round trip ---
     {
         rng.seed(60606u);
-        World a;
+        World a = legacyFixtureWorld<World>();
         a.cfg.reproMaxDistance = 15.0f;
         a.cfg.reproSoftWidth   = 4.0f;
         a.cfg.reproGracePeriod = 8.0f;   // short enough that founders age out
@@ -3184,7 +3185,7 @@ static void test_repro_mitigations() {
         CHECK(live.totalSoftBirths  == (int)a.totalSoftBirths);
 
         const std::string blob = checkpoint::serialize(a, "test");
-        World b;
+        World b = legacyFixtureWorld<World>();
         std::string err;
         CHECK(checkpoint::deserialize(blob, b, err));
         CHECK(bitEq(b.cfg.reproSoftWidth, 4.0f));
@@ -3210,7 +3211,7 @@ static void test_repro_mitigations() {
         CHECK(stripKey(legacy, "reproGracePeriod"));
         CHECK(stripKey(legacy, "totalGraceBirths"));
         CHECK(stripKey(legacy, "totalSoftBirths"));
-        World c;
+        World c = legacyFixtureWorld<World>();
         std::string err2;
         CHECK(checkpoint::deserialize(legacy, c, err2));
         CHECK(bitEq(c.cfg.reproSoftWidth, 0.0f));
@@ -3228,7 +3229,7 @@ static void test_repro_mitigations() {
 #ifdef EVO_DETERMINISTIC
     {
         rng.seed(1357911u);
-        World a;
+        World a = legacyFixtureWorld<World>();
         configureRichWorld(a);
         a.cfg.reproMaxDistance = 16.0f;
         a.cfg.reproSoftWidth   = 6.0f;
@@ -3243,7 +3244,7 @@ static void test_repro_mitigations() {
         for (int i = 0; i < 300; ++i) a.update(0.016f);
         const std::uint64_t uninterrupted = deepFingerprint(a);
 
-        World b;
+        World b = legacyFixtureWorld<World>();
         std::string err;
         CHECK(checkpoint::deserialize(blob, b, err));
         CHECK(deepFingerprint(b) == atSave);
@@ -3259,14 +3260,14 @@ static void test_repro_mitigations() {
     // merely cosmetic (duplicate ids), which is why nothing checked it before.
     {
         rng.seed(60607u);
-        World a;
+        World a = legacyFixtureWorld<World>();
         a.cfg.reproMaxDistance = 15.0f;
         a.cfg.reproGracePeriod = 8.0f;
         a.init(900, 700, 200);
         for (int i = 0; i < 200; ++i) a.update(0.016f);
         const std::string blob = checkpoint::serialize(a, "test");
 
-        World ok;
+        World ok = legacyFixtureWorld<World>();
         std::string err;
         CHECK(checkpoint::deserialize(blob, ok, err));
 
@@ -3288,7 +3289,7 @@ static void test_repro_mitigations() {
             if (end != std::string::npos && noKey[end] == ',') ++end;
             else if (from > 0 && noKey[from - 1] == ',') --from;
             noKey.erase(from, end - from);
-            World b;
+            World b = legacyFixtureWorld<World>();
             std::string e2;
             CHECK(!checkpoint::deserialize(noKey, b, e2));
             CHECK(e2.find("nextId") != std::string::npos);
@@ -3302,7 +3303,7 @@ static void test_repro_mitigations() {
             const std::size_t end = stale.find_first_of(",}", at + k.size());
             CHECK(end != std::string::npos);
             stale = stale.substr(0, at) + "\"nextId\":1" + stale.substr(end);
-            World b;
+            World b = legacyFixtureWorld<World>();
             std::string e2;
             CHECK(!checkpoint::deserialize(stale, b, e2));
             CHECK(e2.find("nextId") != std::string::npos);
@@ -3318,7 +3319,7 @@ static void test_repro_mitigations() {
 // creature at 0, and a malformed one is rejected. Holds in every build.
 static void test_generation() {
     rng.seed(4242u);
-    World w;
+    World w = legacyFixtureWorld<World>();
     w.init(800, 600, 200);
     bool allZero = true;
     for (const auto& c : w.creatures) if (c.generation != 0u) allZero = false;
@@ -3340,7 +3341,7 @@ static void test_generation() {
 
     // round trip keeps every value
     const std::string blob = checkpoint::serialize(w, "test");
-    World r;
+    World r = legacyFixtureWorld<World>();
     std::string err;
     CHECK(checkpoint::deserialize(blob, r, err));
     bool same = r.creatures.size() == w.creatures.size();
@@ -3358,7 +3359,7 @@ static void test_generation() {
     // a checkpoint written before the column existed loads at generation 0
     std::string old = blob;
     old.erase(at, old.find(']', at) - at + 1);
-    World o;
+    World o = legacyFixtureWorld<World>();
     CHECK(checkpoint::deserialize(old, o, err));
     bool zero = !o.creatures.empty();
     for (const auto& c : o.creatures) if (c.generation != 0u) zero = false;
@@ -3368,7 +3369,7 @@ static void test_generation() {
     std::string bad = blob;
     const size_t v0 = at + key.size();
     bad.replace(v0, bad.find_first_of(",]", v0) - v0, "-1");
-    World b;
+    World b = legacyFixtureWorld<World>();
     CHECK(!checkpoint::deserialize(bad, b, err));
 }
 
@@ -3421,7 +3422,7 @@ static void test_predator_floor_inherit() {
 
     // --- 1. defaults are off, and a default predator is the 0.25 predator ---
     {
-        SimConfig c;
+        SimConfig c = legacyFixtureConfig();
         CHECK(c.predatorMinPopulation == 0);
         CHECK(!c.predatorInheritance);
         CHECK(bitEq(c.predatorTraitMutation, 0.10f));
@@ -3435,7 +3436,7 @@ static void test_predator_floor_inherit() {
     // 30 energy burning exactly 2/s, so all five starve together at step 938.
     auto starving = [](unsigned seed, int floor) {
         rng.seed(seed);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.predatorCount = 5;
         w.cfg.predatorEconomy = true;
         w.cfg.predatorMetabolism = 2.0f;
@@ -3484,7 +3485,7 @@ static void test_predator_floor_inherit() {
     // --- 4. the floor needs the economy: Stage A stays fixed-count ---------
     {
         rng.seed(5u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.predatorCount = 2;
         w.cfg.predatorMinPopulation = 5;               // economy off => inert
         w.init(640, 480, 60);
@@ -3500,7 +3501,7 @@ static void test_predator_floor_inherit() {
     {
         auto run = [](int floor) {
             rng.seed(4321u);
-            World w;
+            World w = legacyFixtureWorld<World>();
             configureRichWorld(w);
             w.cfg.predatorMinPopulation = floor;
             w.init(900, 700, 260);
@@ -3519,7 +3520,7 @@ static void test_predator_floor_inherit() {
     {
         auto run = [](bool inherit, float mut, float reproEnergy) {
             rng.seed(2468u);
-            World w;
+            World w = legacyFixtureWorld<World>();
             configureRichWorld(w);
             w.cfg.predatorInheritance = inherit;
             w.cfg.predatorTraitMutation = mut;
@@ -3545,7 +3546,7 @@ static void test_predator_floor_inherit() {
     {
         auto bud = [](unsigned seed, bool inherit, float mut) {
             rng.seed(seed);
-            World w;
+            World w = legacyFixtureWorld<World>();
             w.cfg.predatorCount = 1;
             w.cfg.predatorEconomy = true;
             w.cfg.predatorMetabolism = 2.0f;
@@ -3584,7 +3585,7 @@ static void test_predator_floor_inherit() {
         bool inBand = true;
         for (unsigned s = 100; s < 140; ++s) {
             rng.seed(s);
-            World w;
+            World w = legacyFixtureWorld<World>();
             w.cfg.predatorCount = 1;
             w.cfg.predatorEconomy = true;
             w.cfg.predatorMoveCost = 0.0f;
@@ -3611,7 +3612,7 @@ static void test_predator_floor_inherit() {
         // prey, no current, centre of the world so nothing wraps.
         auto step = [](float sf, Vec2& moved, float& burned) {
             rng.seed(99u);
-            World w;
+            World w = legacyFixtureWorld<World>();
             w.cfg.predatorCount = 1;
             w.cfg.predatorEconomy = true;
             w.cfg.predatorMetabolism = 2.0f;
@@ -3641,7 +3642,7 @@ static void test_predator_floor_inherit() {
         // not at x1.0 (60).
         auto buds = [](float bf) {
             rng.seed(21u);
-            World w;
+            World w = legacyFixtureWorld<World>();
             w.cfg.predatorCount = 1;
             w.cfg.predatorEconomy = true;
             w.cfg.predatorMoveCost = 0.0f;
@@ -3662,7 +3663,7 @@ static void test_predator_floor_inherit() {
     {
         auto capped = [](int cap, int preds) {
             rng.seed(23u);
-            World w;
+            World w = legacyFixtureWorld<World>();
             w.cfg.predatorCount = preds;
             w.cfg.predatorEconomy = true;
             w.cfg.predatorMetabolism = 2.0f;
@@ -3695,7 +3696,7 @@ static void test_predator_floor_inherit() {
     }
 
     // --- 9. a live run: traits spread, stay in band, generations climb ----
-    World live;
+    World live = legacyFixtureWorld<World>();
     {
         rng.seed(777u);
         configureRichWorld(live);
@@ -3725,7 +3726,7 @@ static void test_predator_floor_inherit() {
     {
         const std::string blob = checkpoint::serialize(live, "test");
         std::string err;
-        World r;
+        World r = legacyFixtureWorld<World>();
         CHECK(checkpoint::deserialize(blob, r, err));
         CHECK(r.cfg.predatorInheritance && r.cfg.predatorMinPopulation == 3);
         CHECK(r.totalPredatorReseeds == live.totalPredatorReseeds);
@@ -3741,7 +3742,7 @@ static void test_predator_floor_inherit() {
             // Uninterrupted: a copy of the saved world, continued from the
             // saved rng state (a load restores it). Resumed: a fresh load.
             World a = live;
-            World b;
+            World b = legacyFixtureWorld<World>();
             CHECK(checkpoint::deserialize(blob, b, err));
             for (int i = 0; i < 300; ++i) a.update(0.016f);
             const std::uint64_t uninterrupted = deepFingerprint(a);
@@ -3775,7 +3776,7 @@ static void test_predator_floor_inherit() {
         old = eraseKey(old, "predatorInheritance");
         old = eraseKey(old, "predatorTraitMutation");
         CHECK(old.find("speedFactor") == std::string::npos);
-        World o;
+        World o = legacyFixtureWorld<World>();
         CHECK(checkpoint::deserialize(old, o, err));
         bool base = o.predators.size() == live.predators.size();
         for (const auto& p : o.predators)
@@ -3789,7 +3790,7 @@ static void test_predator_floor_inherit() {
         CHECK(creaturesKept);
 
         // only one of the two traits: corrupt
-        World x1;
+        World x1 = legacyFixtureWorld<World>();
         CHECK(!checkpoint::deserialize(eraseKey(blob, "buddingFactor"), x1, err));
         // out of range, and NaN: corrupt
         auto setFirst = [&](const std::string& key, const std::string& v) {
@@ -3799,7 +3800,7 @@ static void test_predator_floor_inherit() {
             s.replace(v0, s.find_first_of(",]", v0) - v0, v);
             return s;
         };
-        World x2, x3, x4;
+        World x2 = legacyFixtureWorld<World>(); World x3 = legacyFixtureWorld<World>(); World x4 = legacyFixtureWorld<World>();
         CHECK(!live.predators.empty());
         CHECK(!checkpoint::deserialize(setFirst("speedFactor", "2.5"), x2, err));
         CHECK(!checkpoint::deserialize(setFirst("buddingFactor", "nan"), x3, err));
@@ -3812,7 +3813,7 @@ static void test_predator_floor_inherit() {
             s.replace(at, s.find_first_of(",}", at) - at, v);
             return s;
         };
-        World x5, x6, x7;
+        World x5 = legacyFixtureWorld<World>(); World x6 = legacyFixtureWorld<World>(); World x7 = legacyFixtureWorld<World>();
         CHECK(!checkpoint::deserialize(setCfg("-0.1"), x5, err));
         CHECK(!checkpoint::deserialize(setCfg("nan"), x6, err));
         CHECK(checkpoint::deserialize(setCfg("0"), x7, err));
@@ -3850,7 +3851,7 @@ static void step(Net& n, const float s[], float a[]) {
 
 static World bareBrainWorld(unsigned seed, int preds, bool econ) {
     rng.seed(seed);
-    World w;
+    World w = legacyFixtureWorld<World>();
     w.cfg.predatorCount = preds;
     w.cfg.predatorEconomy = econ;
     w.cfg.predatorBrain = true;
@@ -3867,7 +3868,7 @@ static void test_predator_brain() {
 
     // --- 1. defaults: off, and a default predator has no brain ------------
     {
-        SimConfig c;
+        SimConfig c = legacyFixtureConfig();
         CHECK(!c.predatorBrain && !c.predatorPrimer && !c.predatorLog && !c.predatorFrozen);
         {
             SimConfig m = c; m.predatorMinSpeed = 200.0f;        // above predatorSpeed (110)
@@ -3928,7 +3929,7 @@ static void test_predator_brain() {
     {
         auto make = [](bool brain) {
             rng.seed(4242u);
-            World w;
+            World w = legacyFixtureWorld<World>();
             configureRichWorld(w);
             w.cfg.predatorBrain = brain;
             w.init(900, 700, 200);
@@ -3958,7 +3959,7 @@ static void test_predator_brain() {
         CHECK(off.nextPredatorId_ == 1 && off.predators[0].genome.empty());
         // the primer writes its two genes and draws nothing extra
         rng.seed(4242u);
-        World pr; configureRichWorld(pr); pr.cfg.predatorBrain = true; pr.cfg.predatorPrimer = true;
+        World pr = legacyFixtureWorld<World>(); configureRichWorld(pr); pr.cfg.predatorBrain = true; pr.cfg.predatorPrimer = true;
         pr.init(900, 700, 200);
         CHECK(rng.state() == afterOff);
         CHECK(pr.predators[0].genome.size() == on.predators[0].genome.size());
@@ -4087,7 +4088,7 @@ static void test_predator_brain() {
     // --- 9. frozen: no economy => fixed, immortal, no buds ---------------
     {
         rng.seed(808u);
-        World w; configureRichWorld(w);
+        World w = legacyFixtureWorld<World>(); configureRichWorld(w);
         w.cfg.predatorEconomy = false;
         w.cfg.predatorBrain = true;
         w.cfg.predatorReproEnergy = 1.0f;
@@ -4100,7 +4101,7 @@ static void test_predator_brain() {
     }
 
     // --- 10. a live run, its determinism and its checkpoints --------------
-    World live;
+    World live = legacyFixtureWorld<World>();
     {
         auto run = [](World& w) {
             rng.seed(5150u);
@@ -4123,7 +4124,7 @@ static void test_predator_brain() {
                    p.speed <= live.cfg.predatorSpeed * p.speedFactor + 1e-3f && p.id < live.nextPredatorId_;
         CHECK(sane);
 #ifdef EVO_DETERMINISTIC
-        World again;
+        World again = legacyFixtureWorld<World>();
         run(again);
         CHECK(deepFingerprint(again) == deepFingerprint(live));
         CHECK(checkpoint::serialize(again, "t") == checkpoint::serialize(live, "t"));
@@ -4134,7 +4135,7 @@ static void test_predator_brain() {
         CHECK(blob.find("\"formatVersion\":2") != std::string::npos);
         CHECK(blob.find("\"predatorRngState\"") != std::string::npos && blob.find("\"sensorSet\":1") != std::string::npos);
         std::string err;
-        World r;
+        World r = legacyFixtureWorld<World>();
         CHECK(checkpoint::deserialize(blob, r, err));
         CHECK(r.cfg.predatorBrain && r.nextPredatorId_ == live.nextPredatorId_);
         CHECK(checkpoint::serialize(r, "test") == blob);
@@ -4144,7 +4145,7 @@ static void test_predator_brain() {
             // restores it). Resumed: a fresh load. One after the other: the two
             // worlds share the global rng.
             World a = live;
-            World b;
+            World b = legacyFixtureWorld<World>();
             CHECK(checkpoint::deserialize(blob, b, err));
             for (int i = 0; i < 400; ++i) a.update(0.016f);
             const std::uint64_t uninterrupted = deepFingerprint(a);
@@ -4156,21 +4157,21 @@ static void test_predator_brain() {
 #endif
         // a brain-off checkpoint is version 1 and mentions no brain
         rng.seed(3u);
-        World off; configureRichWorld(off); off.init(900, 700, 200);
+        World off = legacyFixtureWorld<World>(); configureRichWorld(off); off.init(900, 700, 200);
         for (int i = 0; i < 50; ++i) off.update(0.016f);
         const std::string ob = checkpoint::serialize(off, "test");
         CHECK(ob.find("\"formatVersion\":1") != std::string::npos);
         CHECK(ob.find("predatorBrain") == std::string::npos && ob.find("nextPredatorId") == std::string::npos &&
               ob.find("predatorRngState") == std::string::npos && ob.find("sensorSet") == std::string::npos);
         // a CLI value cannot make a version-1 file a brain world, and the file's brain key decides
-        World leak; leak.cfg.predatorBrain = true;
+        World leak = legacyFixtureWorld<World>(); leak.cfg.predatorBrain = true;
         CHECK(checkpoint::deserialize(ob, leak, err) && !leak.cfg.predatorBrain);
         auto replaceOnce = [](std::string s, const std::string& from, const std::string& to) {
             const size_t at = s.find(from);
             if (at != std::string::npos) s.replace(at, from.size(), to);
             return s;
         };
-        World x1, x2, x3, x4, x5, x6, x7, x8;
+        World x1 = legacyFixtureWorld<World>(); World x2 = legacyFixtureWorld<World>(); World x3 = legacyFixtureWorld<World>(); World x4 = legacyFixtureWorld<World>(); World x5 = legacyFixtureWorld<World>(); World x6 = legacyFixtureWorld<World>(); World x7 = legacyFixtureWorld<World>(); World x8 = legacyFixtureWorld<World>();
         CHECK(!checkpoint::deserialize(replaceOnce(ob, "\"fastTanh\"", "\"predatorBrain\":true,\"fastTanh\""), x1, err));
         CHECK(!checkpoint::deserialize(replaceOnce(blob, "\"predatorBrain\":true", "\"predatorBrain\":false"), x2, err));
         CHECK(!checkpoint::deserialize(replaceOnce(blob, "\"sensorSet\":1", "\"sensorSet\":2"), x3, err));
@@ -4203,11 +4204,11 @@ static void test_predator_brain() {
     // --- 11. the transplant ----------------------------------------------
     {
         rng.seed(6001u);
-        World X; configureRichWorld(X); X.init(900, 700, 200);
+        World X = legacyFixtureWorld<World>(); configureRichWorld(X); X.init(900, 700, 200);
         for (int i = 0; i < 300; ++i) X.update(0.016f);
         const std::string xBlob = checkpoint::serialize(X, "t");
         const std::string yBlob = checkpoint::serialize(live, "t");
-        auto loadX = [&]() { World w; std::string e; checkpoint::deserialize(xBlob, w, e); return w; };
+        auto loadX = [&]() { World w = legacyFixtureWorld<World>(); std::string e; checkpoint::deserialize(xBlob, w, e); return w; };
         transplant::Options o;
         o.predatorsFrom = "Y.json"; o.count = 3; o.seed = 9u;
         // live has its own predator economy: X's (configureRichWorld) except meal 14
@@ -4355,26 +4356,26 @@ static void test_predator_brain() {
                 World s1c = loadX();
                 CHECK(transplant::apply(s1c, sc2, "", ms1b, err) && checkpoint::serialize(s1c, "t") != sb);
             }
-            World s2;
+            World s2 = legacyFixtureWorld<World>();
             CHECK(checkpoint::deserialize(sb, s2, err) && checkpoint::serialize(s2, "t") == sb);
             // uninterrupted vs resumed: 300 steps at once, or 150 + save / load + 150, are byte-identical
             // (a promise of the serial build only: OpenMP and pool builds do not resume bit-exactly)
 #ifdef EVO_DETERMINISTIC
             {                                                   // (each load sets the global stream: load, then run)
-                World u, v;
+                World u = legacyFixtureWorld<World>(); World v = legacyFixtureWorld<World>();
                 CHECK(checkpoint::deserialize(sb, u, err));
                 for (int i = 0; i < 300; ++i) u.update(0.016f);
                 const std::string ub = checkpoint::serialize(u, "t");
                 const std::uint64_t uf = deepFingerprint(u);
                 CHECK(checkpoint::deserialize(sb, v, err));
                 for (int i = 0; i < 150; ++i) v.update(0.016f);
-                World v2;
+                World v2 = legacyFixtureWorld<World>();
                 CHECK(checkpoint::deserialize(checkpoint::serialize(v, "t"), v2, err));
                 for (int i = 0; i < 150; ++i) v2.update(0.016f);
                 CHECK(checkpoint::serialize(v2, "t") == ub && deepFingerprint(v2) == uf);
             }
 #endif
-            World s2r;
+            World s2r = legacyFixtureWorld<World>();
             CHECK(checkpoint::deserialize(sb, s2r, err));
             for (int i = 0; i < 300; ++i) s2r.update(0.016f);
             CHECK(s2r.predators.size() == 3u);                      // immortal, fixed: no deaths, no buds
@@ -4404,7 +4405,7 @@ static void test_predator_brain() {
         World f = loadX();
         CHECK(!transplant::apply(f, none, "", man, err));
         // the arena survives its own checkpoint
-        World g;
+        World g = legacyFixtureWorld<World>();
         CHECK(checkpoint::deserialize(ab, g, err) && checkpoint::serialize(g, "t") == ab && g.arenaFresh_);
         // a live arena from Y: later buds and floor refills never reuse a
         // transplanted lineage label, and every founder has lineageId == id (P2-2)
@@ -4429,7 +4430,7 @@ static void test_predator_brain() {
             std::string badLin = ab;
             const size_t at = badLin.find("\"lineageId\":[", badLin.find("\"predators\"")) + 13;
             badLin.replace(at, badLin.find_first_of(",]", at) - at, "999999999");
-            World x9;
+            World x9 = legacyFixtureWorld<World>();
             CHECK(!checkpoint::deserialize(badLin, x9, err) && err.find("lineageId") != std::string::npos);
         }
         // ... and so is one without its predators block
@@ -4438,7 +4439,7 @@ static void test_predator_brain() {
             const size_t at = noPred.find("\n,\"predators\"") + 1;
             noPred.erase(at, noPred.find('\n', at) - at + 1);
             CHECK(noPred.find("\"predators\"") == std::string::npos);
-            World x10;
+            World x10 = legacyFixtureWorld<World>();
             CHECK(!checkpoint::deserialize(noPred, x10, err) && err.find("predators") != std::string::npos);
         }
     }
@@ -4474,7 +4475,7 @@ static void test_predator_brain() {
               approx((float)r.virtualBudsMean, 0.5f * w.predators[1].virtualBuds, 1e-3f));
         // the per-predator count survives a checkpoint
         std::string err;
-        World back;
+        World back = legacyFixtureWorld<World>();
         CHECK(checkpoint::deserialize(checkpoint::serialize(w, "t"), back, err) &&
               back.predators[1].virtualBuds == w.predators[1].virtualBuds);
     }
@@ -4519,7 +4520,7 @@ static void test_predator_brain() {
         x.cfg.predatorMaxAge = 1.0f;
         x.predators[0].age = 5.5f;
         std::string err;
-        World y;
+        World y = legacyFixtureWorld<World>();
         CHECK(checkpoint::deserialize(checkpoint::serialize(x, "t"), y, err) && bitEq(y.predators[0].age, 5.5f));
         const float aged = 5.5f + 0.016f;
         y.update(0.016f);
@@ -4560,7 +4561,7 @@ static void test_predator_brain() {
             w.cfg.predatorLog = true;
             w.init(900, 700, 220);
         };
-        World A;
+        World A = legacyFixtureWorld<World>();
         make(A);
         for (int i = 0; i < 700; ++i) A.update(0.016f);
         const unsigned long long F = A.frame;
@@ -4569,7 +4570,7 @@ static void test_predator_brain() {
         std::vector<std::string> full, stitched;
         for (const auto& e : A.predLog_) full.push_back(predstats::logRow(e));
         for (const auto& e : A.predLog_) if (e.frame <= F) stitched.push_back(predstats::logRow(e));
-        World B;
+        World B = legacyFixtureWorld<World>();
         B.cfg.predatorLog = true;             // a CLI setting, not world state
         std::string err;
         CHECK(checkpoint::deserialize(cut, B, err));
@@ -4591,7 +4592,7 @@ static void test_predator_brain() {
     {
         for (int tor = 0; tor <= 1; ++tor) {
             rng.seed(55u);
-            World w;
+            World w = legacyFixtureWorld<World>();
             w.cfg.predatorCount = 1;
             w.cfg.predatorBrain = true;
             w.cfg.minPopulation = 0;
@@ -4943,7 +4944,7 @@ static const int kCompared[] = {
 // algorithm's, or -1 when the step was not clean (a creature died or was added: indices would shift).
 // `first` (optional) receives creature 0's production sensors.
 static int senseDiffs(const Scene& sc, bool toroidal, float* first = nullptr) {
-    World w;
+    World w = legacyFixtureWorld<World>();
     configure(w, toroidal, (int)sc.preds.size());
     w.init(W, H, 0);
     w.creatures = sc.cs;
@@ -5129,7 +5130,7 @@ static void test_fused_scan_production_paths() {
 
     // --- the eat scan: same items eaten, by the same creature (index order), as the base's queryRadius list ---
     for (int tor = 0; tor < 2; ++tor) {
-        World w;
+        World w = legacyFixtureWorld<World>();
         configure(w, tor != 0, 0);
         w.cfg.minSpeed = w.cfg.maxSpeed = 1e-30f;          // nobody moves: the eat scan sees these exact positions
         w.cfg.metabolicRate = 0.0f; w.cfg.geneCost = 0.0f; w.cfg.moveCost = 0.0f;
@@ -5185,7 +5186,7 @@ static void test_fused_scan_production_paths() {
     //     the float sum differs from a single addition of count * 0.1f, so the reference below does one addition
     //     per claim and the reserve bits are compared. The scene is checked to be rounding-sensitive. ---
     for (int tor = 0; tor < 2; ++tor) {
-        World w;
+        World w = legacyFixtureWorld<World>();
         configure(w, tor != 0, 0);
         w.cfg.minSpeed = w.cfg.maxSpeed = 1e-30f;
         w.cfg.metabolicRate = 0.0f; w.cfg.geneCost = 0.0f; w.cfg.moveCost = 0.0f;
@@ -5223,7 +5224,7 @@ static void test_fused_scan_production_paths() {
     // --- pending_ is a member reused every step: a creature's deferred signal must not leak into the next
     //     step after a death and a birth reshuffled the indices ---
     {
-        World w;
+        World w = legacyFixtureWorld<World>();
         configure(w, false, 0);
         w.cfg.metabolicRate = 1.5f;       // the emitter's 0.0001 of reserves is gone after one step
         w.init(W, H, 0);

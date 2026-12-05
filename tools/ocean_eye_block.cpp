@@ -43,7 +43,7 @@ std::vector<std::unique_ptr<Slot>> g_slots;
 const char* presetJson(int p) {
     if (p == 1)
         return R"({"targetFood":15000,"foodSpawnBase":18.75,"foodSpawnAmp":12.5,"minPopulation":312})";
-    return nullptr;
+    return "{}"; // historical benchmark preset
 }
 
 }  // namespace

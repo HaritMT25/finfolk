@@ -17,7 +17,7 @@ for length in --genome-min --genome-max --genome-init-min --genome-init-max; do
     done
 done
 # A later valid duplicate must not erase an earlier malformed token.
-if run --genome-max 80junk "${policy[@]}" --genome-max 80; then exit 1; fi
+if run --genome-version 1 --genome-max 80junk "${policy[@]}" --genome-max 80; then exit 1; fi
 run "${policy[@]}" --bias-genes --save-checkpoint v2.json
 run --load-checkpoint v2.json --save-checkpoint resumed.json
 python3 - <<'PY'
@@ -38,6 +38,23 @@ for args in '--genome-version 2' '--brain-eval-version 2' '--bias-genes' '--hidd
     done
 done
 # Existing complete-token truncation for v1 and PR1 saturation remains.
-run --genome-max 80junk
-run --weight-mutation-mode saturating --genome-max 80junk
+run --genome-version 1 --genome-max 80junk
+run --genome-version 1 --weight-mutation-mode saturating --genome-max 80junk
+# Defaults follow the final parsed schema, including accepted integer spellings.
+run --genome-version 01 --save-checkpoint zero-one.json
+run --genome-version 1 --genome-version 2 --save-checkpoint last-two.json
+run --genome-version 2 --genome-version 1 --save-checkpoint last-one.json
+run --weight-mutation-mode saturating --brain-eval-version 2 --bias-genes --genome-version 1 --genome-version 2 --save-checkpoint explicit.json
+if run --genome-version +1; then exit 1; fi
+grep -q 'requires a complete integer' run.log
+python3 - <<'PY'
+import json
+for name in ['zero-one.json', 'last-one.json']:
+    j=json.load(open(name)); assert j['formatVersion']==1
+    assert not j['config'].get('biasGenes', False)
+for name in ['last-two.json', 'explicit.json']:
+    j=json.load(open(name)); assert j['formatVersion']==3
+    assert j['config']['genomeVersion']==2 and j['config']['biasGenes']
+    assert j['config']['brainEvalVersion']==2 and j['config']['weightMutationMode']=='saturating'
+PY
 echo 'genome v2 CLI: PASS'

@@ -17,7 +17,7 @@ BIN=${1:?usage: reseed_after_load.sh EVO_BOIDS WORKDIR}
 W=${2:?usage: reseed_after_load.sh EVO_BOIDS WORKDIR}
 rm -rf "$W"; mkdir -p "$W"; cd "$W" || exit 2
 fail() { echo "FAIL: $*" >&2; exit 1; }
-run() { "$BIN" --no-render --population 120 --log-every 100 "$@" > /dev/null 2>&1 || fail "evo_boids $* exited $?"; }
+run() { local policy=(); case " $* " in *" --load-checkpoint "*) ;; *) policy=(--genome-version 1);; esac; "$BIN" "${policy[@]}" --no-render --population 120 --log-every 100 "$@" > /dev/null 2>&1 || fail "evo_boids $* exited $?"; }
 # A checkpoint minus its rng-state line: what is left is the world itself.
 world_only() { grep -v '"rngState"' "$1"; }
 

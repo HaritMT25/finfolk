@@ -62,7 +62,7 @@ function section(t) { console.log('\n' + t); }
 
 async function mk(seed, cfg, w, h, pop) {
     const M = await create({ locateFile: p => p.endsWith('.wasm') ? WASM : p });
-    const json = cfg && Object.keys(cfg).length ? JSON.stringify(cfg) : '';
+    const json = JSON.stringify(cfg || {}); // historical harness worlds explicitly use file policy
     const r = HO.withCString(M, json, p => M._oc_init(seed, w || 1920, h || 1080, 240, pop === undefined ? 300 : pop, p));
     if (!r) throw new Error('oc_init: ' + HO.cString(M, M._oc_last_error()));
     return M;
@@ -797,6 +797,20 @@ const workerEdits = (sh) => sh.fromWorker.filter(m => m.type === 'set' && m.ok).
 /* the worker's next oc_step traps (its world is lost: no memory comes with the error) */
 function trapNext(sh) { sh.M._oc_step = function () { throw new WebAssembly.RuntimeError('injected: a trap mid-step'); }; }
 const PAGE_Q = '?seed=4242&pop=60&w=1920&h=1080&walls=1';
+// Replay semantics are exercised on explicit v2 fixtures. Legacy opening and
+// Replay refusal have their own pageGenomeDefaults cases.
+const FRESH_POLICY = { genomeVersion: 2, brainEvalVersion: 2, weightMutationMode: 'saturating', hiddenNeurons: 12, biasGenes: true };
+function bootV2(query, opts) {
+    const params = new URLSearchParams(query === undefined ? PAGE_Q : query);
+    // Bare visits already select v2. Adding cfg would turn them into links,
+    // changing their walls, default markers and Standard recipe identity.
+    const worldKeys = ['seed', 'pop', 'depth', 'w', 'h', 'cfg', 'speed', 'e1', 'mock', 'walls'];
+    if (!worldKeys.some(k => params.has(k))) return bootPage(query, opts);
+    const cfg = JSON.parse(params.get('cfg') || '{}');
+    params.set('cfg', JSON.stringify(Object.assign({}, cfg, FRESH_POLICY)));
+    return bootPage('?' + params.toString(), opts);
+}
+
 /* a page in Turbo, its world's image and frame from just before */
 async function pageInTurbo(q) {
     const p = await bootPage(q || PAGE_Q);
@@ -1226,7 +1240,7 @@ async function repeatedKeys() {
      * preset and finite import reaches oc_init as it did) */
     const finite = [{}, { a: 1, b: -0, c: 0.006, d: 1e21, e: -2.5e-7, f: true, g: null, h: 'x"y\\zé', i: [1, [2, { j: 3 }], null], k: {} },
                     CFG.BIG_TANK.cfg, JSON.parse(HO.cString(M, M._oc_e1_preset())), { walls: true, maxPopulation: 2147483647 }];
-    ok(finite.every(c => !Object.keys(c).length ? HO.cfgJson(c) === '' : HO.cfgJson(c) === JSON.stringify(c)),
+    ok(finite.every(c => HO.cfgJson(c) === JSON.stringify(c)),
        'cfgJson writes finite values as JSON.stringify does (' + finite.length + ' configs: nesting, -0, exponents, escapes, the Big tank, E1)');
     /* the URL's text (URLSearchParams decodes it), and a setup file with it as its config */
     for (const doc of ['{"toroidal":1,"toroidal":true}', '{"toroidal":true,"toroidal":1}', '{"toroidal":false,"toroidal":true}',
@@ -1842,6 +1856,45 @@ async function pageFreshVisit() {
     }
 }
 
+async function pageGenomeDefaults() {
+    section('Genome v2 fresh worlds and legacy file readers');
+    let now = performance.now();
+    const frames = (p, n) => { for (let i = 0; i < n; ++i) { const cb = p.raf; p.raf = null; if (cb) cb(now += 17); } };
+    const v2 = p => p.M._oc_genome_version() === 2 && p.M._oc_brain_eval_version() === 2 &&
+                    p.M._oc_weight_mutation_mode() === 1 && p.M._oc_bias_genes() === 1;
+    for (const media of [{}, { '(min-width: 960px)': true }]) {
+        const p = await bootPage('', { media });
+        frames(p, 1);
+        ok(v2(p) && p.T.runCfg.genomeVersion === 2 && /Genome v2/.test(p.el('modeline').textContent),
+           'bare mobile/desktop boot: module, metadata and label all v2');
+    }
+    const old = await bootPage('?seed=7&pop=12&w=300&h=300&cfg=%7B%7D');
+    frames(old, 1);
+    ok(old.M._oc_genome_version() === 1 && /Genome v1 — legacy/.test(old.el('modeline').textContent) && old.el('replay').disabled,
+       'silent legacy link stays v1, labelled legacy, Replay disabled');
+    const counter = startCounter(old), before = counter();
+    old.key('R', { shift: true }); frames(old, 1);
+    ok(old.M._oc_genome_version() === 1 && delta(before, counter()).resets === 0, 'legacy keyboard Replay cannot regenerate v1');
+    const saved = await savedWorld(old), reopened = await bootPage('');
+    await openWorldConfirmed(reopened, saved.bytes, saved.name);
+    ok(reopened.M._oc_genome_version() === 1 && !sameFor(old.M, reopened.M, 10), 'legacy save/open preserves policy and continuation');
+    reopened.click('startmenubtn'); reopened.click('newworld');
+    if (reopened.T.asking) reopened.click('startconfirm');
+    frames(reopened, 1);
+    ok(v2(reopened), 'New world after legacy load selects full v2 policy');
+    const linked = await bootPage(new URL(reopened.loc.href).search);
+    ok(v2(linked), 'new-world URL reload retains v2');
+    reopened.click('savecp');
+    const setup = reopened.blobs[reopened.blobs.length - 1];
+    await linked.loadSetup(setup);
+    ok(v2(linked), 'saved setup reload retains v2');
+    linked.click('turbobtn');
+    await until(() => linked.T.turboState === 'turbo', 'v2 Turbo startup');
+    linked.click('turboexit');
+    await until(() => linked.T.turboState === 'live', 'v2 Turbo return');
+    ok(v2(linked) && linked.T.runCfg.genomeVersion === 2, 'Turbo return retains actual and recorded v2 policy');
+}
+
 /* Deployed-audit PR #30-31, finding 4: the sheet's oc_init arguments were
  * read rounded (getVal: int keys), so Restart with a tank width of 99.6 ran
  * width 100 under a field showing 99.6 (3840.5 ran 3841), where a link or a
@@ -2069,7 +2122,7 @@ async function pageResize() {
  * letter shortcut was ignored; V and ? opened without the focus. */
 async function pageKeys() {
     section('The page: shortcuts with a control focused, and V / ? opening with the focus (audit 43fedc0, finding 4)');
-    const p = await bootPage(PAGE_Q);
+    const p = await bootV2(PAGE_Q);
     p.tabTo('viewmenubtn');
     p.key('Enter');
     const opened = p.T.openPop === 'view' && focused(p) === 'lightnow';
@@ -2548,7 +2601,7 @@ async function pageStartDoor() {
         ok(init.join() === 'initWorld' && reset.join() === 'startWorld' && iw.join() === 'startWorld',
            'web/ocean.js calls oc_init only in initWorld, oc_reset and initWorld only in startWorld (' + init + ' / ' + reset + ' / ' + iw + ')');
     }
-    const p = await bootPage(PAGE_Q7);
+    const p = await bootV2(PAGE_Q7);
     const c = startCounter(p);
     const v1 = '{"format":"evo_ocean_setup","version":1,"seed":11,"population":20,"depth":200,"width":1920,"height":1080,"config":{"foodEnergy":6}}';
     const ways = [
@@ -2581,7 +2634,7 @@ async function pageStartDoor() {
     ok(!bad.length, 'each start moves the epoch once, through one oc_init (Replay: oc_reset), with nothing to ask on a fresh run but an edit waiting: ' +
        ways.map(w => w[0]).join(', ') + (bad.length ? ' — ' + bad.join('; ') : ''));
     {   /* a live tweak: asked, Keep it, an edit meanwhile, then Replace it (the tweak carries over) */
-        const q = await bootPage(PAGE_Q7), cq = startCounter(q), a = cq();
+        const q = await bootV2(PAGE_Q7), cq = startCounter(q), a = cq();
         q.edit('minSpeed', 40);
         q.click('restart');
         const ask1 = asked(q) && sheetOpen(q) && /live tweak/.test(q.el('startaskmsg').textContent), d1 = delta(a, cq());
@@ -2598,7 +2651,7 @@ async function pageStartDoor() {
            'Replace it starts once, the tweak (40) and the edit (50 fish) in the new world (' + JSON.stringify(d3) + ')');
     }
     {   /* five simulated minutes: R asks, R again asks nothing more, Enter on the focused confirm starts once */
-        const q = await bootPage(PAGE_Q7), cq = startCounter(q);
+        const q = await bootV2(PAGE_Q7), cq = startCounter(q);
         q.M._oc_step(18760); q.raf(performance.now());
         const a = cq();
         q.key('r');
@@ -2677,7 +2730,7 @@ async function pageStartDoor() {
            'Stop Turbo & start, then Cancel while the world comes back: no start, the run handed back as by Stop (frame ' + f0 + ' -> ' + frame(q.M) + ')');
     }
     {   /* asked while Turbo is still starting: its first stats stop it, then the start */
-        const q = await bootPage(PAGE_Q);
+        const q = await bootV2(PAGE_Q);
         const cq = startCounter(q), a = cq();
         q.hooks.onWorker = (sh) => sh.pause();
         q.click('turbobtn');
@@ -2745,9 +2798,11 @@ async function pageStartDoor() {
         sh.pause();
         q.edit('minSpeed', 40);
         q.edit('population', 50);
+        const nSaved = q.blobs.length;
         q.click('savecp');
-        const f = JSON.parse(q.blobs[q.blobs.length - 1]), t = toastText(q);
         sh.resume();
+        await until(() => q.blobs.length > nSaved, 'Save setup verified by the worker');
+        const f = JSON.parse(q.blobs[q.blobs.length - 1]), t = toastText(q);
         ok(q.T.turboState === 'turbo' && f.config.maxPopulation === 200 && !('minSpeed' in f.config) && f.population === 60 &&
            /still on the way/.test(t) && /waits for the next start/.test(t),
            'Save during Turbo: the acknowledged maxPopulation 200, not the minSpeed still on its way nor the 50 fish waiting; it says both ("' + t.slice(-160) + '")');
@@ -2906,7 +2961,7 @@ async function pageDraft() {
     section('UI-3: the draft for the next world: value-derived waiting edits, Discard, Replay, staged files, both worlds\' dimming');
     const waiting = (p) => p.el('waitingcount').hidden ? 0 : parseInt(p.el('waitingcount').textContent, 10);
     {
-        const p = await bootPage(PAGE_Q7 + '&cfg=' + encodeURIComponent('{"zzzUnknown":1}'));
+        const p = await bootV2(PAGE_Q7 + '&cfg=' + encodeURIComponent('{"zzzUnknown":1}'));
         p.edit('population', 50);
         const w1 = waiting(p), s1 = p.el('startsummary').textContent, lab1 = p.el('restart').querySelector('span').textContent;
         p.edit('population', 12);
@@ -2934,7 +2989,7 @@ async function pageDraft() {
            'the unknown key kept (' + waiting(p) + ' waiting; "' + p.el('startaskmsg').textContent + '")');
     }
     {   /* a staged file: its live fields are the next world's, live and during Turbo */
-        const p = await bootPage(PAGE_Q);
+        const p = await bootV2(PAGE_Q);
         const sets0 = p.sets.length;
         await (async () => { const g = p.T.draftGen; p.loadFile({ name: 's.json', text: () => Promise.resolve(SETUP99) }); await until(() => p.T.draftGen !== g, 'staged'); })();
         p.edit('foodEnergy', 7);
@@ -2963,7 +3018,7 @@ async function pageDraft() {
         await until(() => p.T.turboState === 'live', 'the hand-back');
     }
     {   /* both worlds' dimming: predators in the running world, 0 typed for the next */
-        const p = await bootPage(PAGE_Q7 + '&cfg=' + encodeURIComponent('{"predatorCount":3,"predatorEconomy":true,"currentStrength":5}'));
+        const p = await bootV2(PAGE_Q7 + '&cfg=' + encodeURIComponent('{"predatorCount":3,"predatorEconomy":true,"currentStrength":5}'));
         const inert = (k) => p.el('f_' + k).classList.contains('inert');
         p.edit('predatorCount', 0); p.edit('currentStrength', 0);
         const live = !inert('predatorMaxPopulation') && !inert('deepCurrent'), restartOnly = inert('predatorMeal') && inert('currentMode');
@@ -2980,7 +3035,7 @@ async function pageDraft() {
     }
     {   /* the water's rules: food drifts with waves alone (the engine carries it in any flow: flowE1, wallFlowOn); the eddy
          * count needs eddies; the eddy radius also sets the walled current's fade at the glass, in the gyre too (wallBc) */
-        const p = await bootPage(PAGE_Q7);   /* no current, no waves, wrapping sides */
+        const p = await bootV2(PAGE_Q7);   /* no current, no waves, wrapping sides */
         const inert = (k) => p.el('f_' + k).classList.contains('inert');
         const st = () => ['foodDrift', 'currentMode', 'deepCurrent', 'currentEddies', 'currentCore'].filter(inert).join(' ') || 'none';
         const still = st();
@@ -3180,7 +3235,7 @@ async function pageModelineDetail() {
  * the world already runs changes nothing; Replay (a new world) starts clean. Read from the modeline's data-replay / data-why. */
 async function pageReplayHistory() {
     section('The modeline\'s replay claim is the run\'s history: a live change set back still counts, a no-op edit and Replay do not');
-    const p = await bootPage(PAGE_Q7);
+    const p = await bootV2(PAGE_Q7);
     const claim = () => { const d = p.el('modeline').dataset; return (d.replay || '?') + (d.why ? ':' + d.why : ''); };
     const fish = () => p.ctx.EvoOcean.state().n;
     let now = performance.now();
@@ -3223,7 +3278,7 @@ async function pageReplayHistory() {
  * Replay or a start begins a run with a clean history; a file whose settings still differ from its setup says "no". */
 async function pageReplayReopen() {
     section('A world opened from a file: whether Replay repeats it is unknown (its history is not in the file), until Replay');
-    const p = await bootPage(PAGE_Q7);
+    const p = await bootV2(PAGE_Q7);
     const claimOf = (x) => { const d = x.el('modeline').dataset; return (d.replay || '?') + (d.why ? ':' + d.why : ''); };
     let now = performance.now();
     const frames = (x, k) => { for (let i = 0; i < k; i++) { const cb = x.raf; x.raf = null; if (cb) cb(now += 17); } };
@@ -3236,7 +3291,7 @@ async function pageReplayReopen() {
     if (!p.T.paused) p.key(' ');
     const n1 = p.ctx.EvoOcean.state().n, cSaved = claimOf(p);
     const s = await savedWorld(p);
-    const q = await bootPage(PAGE_Q7);
+    const q = await bootV2(PAGE_Q7);
     const said = await openWorldConfirmed(q, s.bytes, s.name);
     frames(q, 1);
     const nq = q.ctx.EvoOcean.state().n, cOpened = claimOf(q), tq = q.T.liveTweaks().length;
@@ -3252,7 +3307,7 @@ async function pageReplayReopen() {
     p.edit('minPopulation', floor0 + 10);
     frames(p, 1);
     const s2 = await savedWorld(p);
-    const r = await bootPage(PAGE_Q7);
+    const r = await bootV2(PAGE_Q7);
     await openWorldConfirmed(r, s2.bytes, s2.name);
     frames(r, 1);
     const cTweaked = claimOf(r);
@@ -3274,7 +3329,11 @@ async function pageScenarios() {
         const M = await mk(1), e1 = JSON.parse(HO.cString(M, M._oc_e1_preset()));
         let s = 777;
         const rand = () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-        const init = (r) => HO.withCString(M, HO.cfgJson(r.cfg), p => M._oc_init(r.seed, r.width, r.height, r.depth, r.population, p));
+        const init = (r) => {
+            const result = HO.withCString(M, HO.cfgJson(r.cfg), p => M._oc_init(r.seed, r.width, r.height, r.depth, r.population, p));
+            return result && M._oc_genome_version() === 2 && M._oc_brain_eval_version() === 2 &&
+                   M._oc_weight_mutation_mode() === 1 && M._oc_bias_genes() === 1;
+        };
         const bad = [];
         for (const screen of [[1920, 1080], [1080, 1920]])
             for (const id of ['standard', 'bigtank', 'e1', 'hunters', 'currents']) {
@@ -3301,7 +3360,7 @@ async function pageScenarios() {
                 }
             }
         }
-        ok(!bad.length && JSON.stringify(big.cfg) === JSON.stringify(CFG.BIG_TANK.cfg) && big.population === CFG.BIG_TANK.population && scaled.every(x => x === 'once'),
+        ok(!bad.length && JSON.stringify(big.cfg) === JSON.stringify(Object.assign({}, CFG.BIG_TANK.cfg, { genomeVersion: 2, brainEvalVersion: 2, weightMutationMode: 'saturating', hiddenNeurons: 12, biasGenes: true })) && big.population === CFG.BIG_TANK.population && scaled.every(x => x === 'once'),
            'Standard, Big tank (its recipe verbatim), Living water, Hunters, Currents & patches on landscape and portrait screens, and ' + draws +
            ' Surprise me draws on ordinary, portrait, small, large and wrapping tanks: oc_init takes every one; the labels (caps, predators, fish) ' +
            'are the final recipe\'s, scaled once' + (bad.length ? ' — ' + bad.slice(0, 4).join('; ') : ''));
@@ -3627,7 +3686,7 @@ async function pageEditedFile() {
  * after it. Now Replay ends older reads too, and keeps what was staged. */
 async function pageReplayStaleRead() {
     section('Review of #39, finding 7: Replay makes an older setup-file read stale, and keeps what is staged');
-    const p = await bootPage(PAGE_Q);
+    const p = await bootV2(PAGE_Q);
     const c = startCounter(p);
     {   /* nothing staged: Shift+R, then the read finishes */
         const f = deferredFile(SETUP99), a = c();
@@ -3702,7 +3761,7 @@ async function pageAskTarget() {
  * a card or file picked on an untouched sheet still starts at once. */
 async function pagePendingAsk() {
     section('Review of #39, finding 8: edits waiting are a reason to ask (the approved rule); a card picked on an untouched sheet is not');
-    const p = await bootPage(PAGE_Q7);
+    const p = await bootV2(PAGE_Q7);
     const c = startCounter(p), msg = () => p.el('startaskmsg').textContent;
     const fit = () => { p.ctx.innerWidth = 800; p.ctx.innerHeight = 1200; p.click('fitbtn'); p.ctx.innerWidth = 1920; p.ctx.innerHeight = 1080; };
     /* [what, make the edits, how to start, starts at once?, the question says] */
@@ -3749,7 +3808,7 @@ async function pagePendingAsk() {
  * pointer's press still leaves no focus behind. */
 async function pageKeyboardAsk() {
     section('Review of #39, finding 9: a question opened from the keyboard has the focus on its answer, and Keep gives it back');
-    const p = await bootPage(PAGE_Q7);
+    const p = await bootV2(PAGE_Q7);
     p.edit('minSpeed', 40);   /* a live tweak: every start asks */
     const c = startCounter(p), a = c();
     /* [the button, what opens it, where Keep puts the focus] */
@@ -3979,7 +4038,7 @@ function runPage(p, n) { if (!p.T.paused) p.key(' '); p.M._oc_step(n); p.raf(per
 
 async function pageWorldFile() {
     section('Save world / From a file on the page: the file, opened through the door (one epoch, asked when the run has something to lose), bit-identical');
-    const p = await bootPage(PAGE_Q);
+    const p = await bootV2(PAGE_Q);
     runPage(p, 400);
     p.edit('minSpeed', 40);   /* a live tweak: in the file's settings, not its start */
     p.ctx.EvoOcean.select(0); p.click('followbtn');
@@ -3994,7 +4053,7 @@ async function pageWorldFile() {
        'Save world: ' + s.name + ' (' + sizeOf(s.bytes.length) + '): frame ' + h.frame + ', the engine build ' + h.engine.wasmSha256.slice(0, 8) +
        ', the setup it started from, its settings now (minSpeed 40), its Save setup file, the fish followed; the world itself untouched');
     /* a fresh page also asks: no change before Open it, then one epoch, no oc_init / oc_reset */
-    const q = await bootPage(PAGE_Q7), cq = startCounter(q), a = cq();
+    const q = await bootV2(PAGE_Q7), cq = startCounter(q), a = cq();
     const beforeOpen = q.world();
     await openWorld(q, s.bytes, s.name);
     ok(asked(q) && delta(a, cq()).epoch === 0 && q.world() === beforeOpen && q.el('startconfirm').textContent === 'Open it',
@@ -4020,7 +4079,7 @@ async function pageWorldFile() {
            'Replay on the opened world (asked: its live tweak goes): oc_reset, its setup from frame 0, the same as a fresh oc_init of it; minSpeed back to its start\'s');
     }
     {   /* something to lose (a live tweak): asked; Keep it keeps the run; again, Open it: one epoch */
-        const r = await bootPage(PAGE_Q7), cr = startCounter(r);
+        const r = await bootV2(PAGE_Q7), cr = startCounter(r);
         r.edit('minSpeed', 35);
         const w0 = r.world(), b = cr();
         await openWorld(r, s.bytes, s.name);
@@ -4036,7 +4095,7 @@ async function pageWorldFile() {
            'a run with a live tweak: asked ("' + msg + '"), Keep it keeps the run; Open it opens it once (' + JSON.stringify(d2) + ')');
     }
     {   /* the keyboard: From a file pressed with Enter, the question's answer has the focus, Keep gives it back; Esc closes it unopened */
-        const k = await bootPage(PAGE_Q7), ck = startCounter(k), b = ck();
+        const k = await bootV2(PAGE_Q7), ck = startCounter(k), b = ck();
         k.edit('minSpeed', 35);
         k.tabTo('loadcp'); k.key('Enter');
         await openWorld(k, s.bytes, s.name);
@@ -4928,7 +4987,7 @@ const FENCE_EXPORTS = ['_oc_step', '_oc_sync', '_oc_inspect', '_oc_summary', '_o
 /* a page whose `name` traps from now on (after setup); calls: every listed export's calls counted; trapAt: the counts when it
  * first trapped (what reached the engine after that, in the same operation too, is what the fence must stop) */
 async function fenceTrapping(name, setup, query) {
-    const p = await bootPage(query || PAGE_Q7);
+    const p = await bootV2(query || PAGE_Q7);
     if (setup) await setup(p);
     const calls = {}, t = { at: null };
     for (const f of FENCE_EXPORTS) {
@@ -5461,7 +5520,7 @@ async function pageSetupUX() {
        ['i-play', 'i-dice', 'i-replay'].every(id => menu.includes('#' + id)) &&
        [...menu.matchAll(/role="menuitem" type="button"/g)].length === 3 && [...menu.matchAll(/<small/g)].length === 3,
        'one Start menu: three native buttons, distinct icons and visible consequence descriptions');
-    const p = await bootPage('?guide=0&intro=0');
+    const p = await bootV2('?guide=0&intro=0');
     const ids = ['advreset', 'bigbtn', 'e1btn', 'huntersbtn', 'currentsbtn', 'randombig'];
     const mount = (q) => ids.map(id => { const c = q.doc.createElement('div'); c.className = 'scard'; q.doc.body.appendChild(c); c.appendChild(q.el(id)); return c; });
     const cards = mount(p);
@@ -5556,7 +5615,7 @@ async function pageSetupUX() {
     p.edit('population', 30); p.start();
     ok(nameOf(p) === 'aged.json (edited)' && outlined(cards) === '', 'a started file edited and started again: aged.json (edited): ' + named(p, cards));
     {   /* a fresh page: the same edits before the first Start name the same worlds */
-        const q = await bootPage('?guide=0&intro=0'), qc = mount(q);
+        const q = await bootV2('?guide=0&intro=0'), qc = mount(q);
         q.click('startdiscard');
         q.click('huntersbtn'); q.edit('population', 25); q.start();
         ok(nameOf(q) === 'Hunters (edited)' && nameOf(q) === afterStart && outlined(qc) === '',
@@ -5569,7 +5628,7 @@ async function pageSetupUX() {
         ok(nameOf(q) === 'aged.json (edited)' && outlined(qc) === '' && q.T.initArgs.population === 30 && q.T.initArgs.seed === 99,
            'a setup file edited after staging starts as aged.json (edited): ' + named(q, qc));
         /* a link's setup has no recipe: your own setup, edited or not; a saved world is named after its file, "(edited)" once changed */
-        const r = await bootPage('?seed=4242&guide=0&intro=0'), rc = mount(r);
+        const r = await bootV2('?seed=4242&guide=0&intro=0'), rc = mount(r);
         const fromLink = nameOf(r) === 'your own setup' && outlined(rc) === '';
         r.edit('population', 30); r.start();
         ok(fromLink && nameOf(r) === 'your own setup' && outlined(rc) === '', 'a link\'s world is your own setup, edited too: ' + named(r, rc));
@@ -5623,7 +5682,7 @@ async function genomeV2World() {
  * The CSS contract is checked here; the coordinator checks actual layout on the laptop. */
 async function pageSetupStateUX() {
     section('Setup wording and state: staged banners, next-world tags, independent tab markers, one Surprise summary');
-    const p = await bootPage('?guide=0&intro=0');
+    const p = await bootV2('?guide=0&intro=0');
     const rules = CFG.TABS.filter(t => t.groups);
     const banners = () => rules.map(t => p.el('panel-' + t.id).querySelector('.staging-banner'));
     const tags = () => p.el('panels').querySelectorAll('.livetag');
@@ -5691,7 +5750,7 @@ async function pageSetupStateUX() {
        'Water naming is consistent; the recipe starts a whole world while the add button keeps the next world’s rules');
     ok(!p.uncaught.length, 'no exception escaped the Setup wording and state handlers' + (p.uncaught.length ? ': ' + p.uncaught[0] : ''));
     {   /* the rings follow the running world (review of #107): Replay with a recipe staged */
-        const q = await bootPage('?guide=0&intro=0');
+        const q = await bootV2('?guide=0&intro=0');
         const ringQ = id => q.el('tab-' + id).querySelector('.wait-ring');
         q.edit('foodSpawnBase', 6);   /* live: the running world has 6 */
         q.click('advreset');          /* Standard staged: its Food is the setup's */
@@ -5717,7 +5776,71 @@ async function pageSetupStateUX() {
     }
 }
 
+async function pageSetupSaveTransitions() {
+    section('Save setup waits through Turbo ownership transfers');
+    const idle = makeWorker();
+    idle.send({ cmd: 'saveSetup', id: 73 });
+    const answer = await idle.wait(isType('saveSetup'), 'idle Save setup refusal');
+    ok(answer.id === 73 && answer.error === 'Turbo is not running', 'worker refuses Save setup before its module exists');
+    idle.kill();
+    const p = await bootV2('?guide=0&intro=0');
+    p.hooks.onWorker = sh => sh.pause();
+    const downloads = p.downloads.length;
+    p.click('turbobtn');
+    const sh = p.worker();
+    ok(p.T.turboState === 'entering', 'Save setup entering fixture');
+    p.click('savecp');
+    ok(p.msg() === 'Turbo is starting: a moment.' && !sh.toWorker.some(m => m.cmd === 'saveSetup') &&
+       p.downloads.length === downloads, 'entering: Save setup waits without sending a request or writing a file');
+    await until(() => sh.queued(isType('stats')), 'startup stats');
+    sh.resume(); await until(() => p.T.turboState === 'turbo', 'Turbo after Save setup');
+    sh.pause(); p.click('turboexit');
+    ok(p.T.turboState === 'exiting', 'Save setup exiting fixture');
+    p.click('savecp');
+    ok(p.msg() === 'Turbo is handing the world back: a moment.' && !sh.toWorker.some(m => m.cmd === 'saveSetup') &&
+       p.downloads.length === downloads, 'exiting: Save setup waits without sending a request or writing a file');
+    await until(() => sh.queued(isType('memory')), 'hand-back memory');
+    sh.resume(); await until(() => p.T.turboState === 'live', 'live after Save setup');
+    const f = frame(p.M);
+    p.raf(performance.now()); p.raf(performance.now() + 16);
+    ok(frame(p.M) > f && !p.uncaught.length, 'Save setup during transfers preserves startup, hand-back and local progress');
+}
+
+async function pageV2SaveRefusals() {
+    section('v2: outgoing copy refusals name the field and keep frames advancing');
+    const p = await bootV2('?guide=0&intro=0');
+    const reason = 'cannot save: creatures.foodReserves is not finite (overflow)';
+    const ptr = HO.withCString(p.M, reason, at => { const out = p.M._malloc(reason.length + 1); new Uint8Array(HO.buffer(p.M),out,reason.length+1).set(new Uint8Array(HO.buffer(p.M),at,reason.length+1)); return out; });
+    const scan = p.M._oc_save_error;
+    p.M._oc_save_error = () => ptr; // engine field/error contract covered natively and in Wasm
+    let n = p.downloads.length, f = frame(p.M);
+    p.click('turbobtn');
+    ok(p.T.turboState === 'live' && p.msg() === "Turbo couldn't start: " + reason + ". Your world keeps running here.", 'Ocean Turbo refusal names field');
+    p.raf(performance.now()); p.raf(performance.now() + 16);
+    ok(frame(p.M) > f, 'Ocean frame keeps advancing after Turbo refusal');
+    f = frame(p.M); p.click('saveworld');
+    ok(p.downloads.length === n && p.msg() === "Couldn't save the world: " + reason + ". Nothing was written; your world keeps running here.", 'Ocean Save world refusal writes no download');
+    p.click('savecp');
+    ok(p.downloads.length === n && p.msg() === "Couldn't save the setup: " + reason + ". Nothing was written; your world keeps running here.", 'Ocean Save setup refusal writes no download');
+    p.raf(performance.now()); p.raf(performance.now() + 16); ok(frame(p.M) > f, 'Ocean frame keeps advancing after Save refusals');
+    p.M._oc_save_error = scan;
+    p.click('turbobtn'); await until(() => p.T.turboState === 'turbo','Ocean Turbo');
+    const sh = p.workers[p.workers.length-1];
+    const workerPtr = HO.withCString(sh.M,reason,at => { const out=sh.M._malloc(reason.length+1); new Uint8Array(HO.buffer(sh.M),out,reason.length+1).set(new Uint8Array(HO.buffer(sh.M),at,reason.length+1)); return out; });
+    sh.M._oc_save_error = () => workerPtr;
+    p.click('saveworld'); await until(()=>!p.T.worldSave,'Ocean refused snapshot');
+    ok(p.downloads.length === n && p.msg() === "Couldn't save the world: " + reason + ". Turbo runs on with its world; Save world again to retry.", 'Ocean worker snapshot refuses with field');
+    p.click('savecp'); await until(()=>p.msg().startsWith("Couldn't save the setup:"),'Ocean refused setup');
+    ok(p.downloads.length === n && p.msg() === "Couldn't save the setup: " + reason + ". Nothing was written; Turbo keeps running.", 'Ocean worker setup refuses with field');
+    const before = fingerprint(p.M), entry = frame(p.M);
+    p.click('turboexit'); await until(()=>p.T.turboState==='live','Ocean refused hand-back');
+    ok(fingerprint(p.M) === before && p.msg() === "Turbo could not return its world: " + reason + ". Restored the pre-Turbo copy; your world keeps running here. Its steps are lost: the world is back where Turbo took it.", 'Ocean refused hand-back restores pre-Turbo copy with exact notice');
+    p.raf(performance.now()); p.raf(performance.now() + 16); ok(frame(p.M) > entry && !p.uncaught.length,'Ocean recovery frame keeps advancing');
+}
+
 const SECTIONS = {
+    pageSetupSaveTransitions,
+    pageV2SaveRefusals,
     genomeV2World,
     roundTripGenomeV2: () => roundTrip('Genome v2 with bias', { genomeVersion: 2, brainEvalVersion: 2, biasGenes: true, hiddenNeurons: 12, weightMutationMode: 'saturating' }),
     roundTripGenomeV2NoBias: () => roundTrip('Genome v2 without bias', { genomeVersion: 2, brainEvalVersion: 2, biasGenes: false, hiddenNeurons: 12, weightMutationMode: 'saturating' }),
@@ -5738,7 +5861,7 @@ const SECTIONS = {
     },
     failures: failures_,
     pageHeld, pageRefusal, pageAsyncSetup, pageStartFailures, pageOverflow, pageBools, pageDashboards,
-    pageWallsOverride, pageFreshVisit, pageSizeFields, pageRoundTrip,
+    pageWallsOverride, pageFreshVisit, pageGenomeDefaults, pageSizeFields, pageRoundTrip,
     pageColourBench, pageLayers, pageResize, pageKeys, pageStartupFailures, pageTourEscape, pageWholeFields,
     pageTurboFraction, pageCardNumbers, pageMixedRecovery, pageEscOwner, pageTabKeys, pageSetupTabs, pageIntegralFloats,
     pageTurboMode, pageStartDoor, pageFollowBack, pageDraft, pageTruthfulHints, pageModelineDetail, pageReplayHistory, pageReplayReopen, pageScenarios,

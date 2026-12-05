@@ -1,3 +1,4 @@
+#include "legacy_policy_fixture.hpp"
 #pragma once
 // ocean_appearance_tests.hpp — the appearance genome's unit checks
 // (src/ocean/appearance_model.hpp), included by tests/ocean_tests.cpp just
@@ -201,15 +202,15 @@ inline void testAppearanceStream() {
     makeOffspring(99, 6, G, G, Inheritance{}, kAll, Q);
     t.expect(sameEngine(before, rng), "makeFounder / makeOffspring advanced the simulation's rng");
     // the world key is read from a copy: init draws exactly what it drew before the key existed
-    OceanWorld w1, w2;
+    OceanWorld w1 = legacyFixtureWorld<OceanWorld>(); OceanWorld w2 = legacyFixtureWorld<OceanWorld>();
     std::string err;
     ofp::initWorld(w1, 5, 1920, 1080, 240.0f, 300, R"({"appearance":3})", err);
     const RandomGen after1 = rng;
     ofp::initWorld(w2, 5, 1920, 1080, 240.0f, 300, R"({"appearance":0})", err);
     t.expect(sameEngine(after1, rng), "init with appearance on left the engine elsewhere than with it off");
     t.expect(w1.appearanceKey() == w2.appearanceKey() && w1.appearanceKey() != 0, "the world key depends on the flag");
-    OceanWorld w3;
-    ofp::initWorld(w3, 6, 1920, 1080, 240.0f, 300, nullptr, err);
+    OceanWorld w3 = legacyFixtureWorld<OceanWorld>();
+    ofp::initWorld(w3, 6, 1920, 1080, 240.0f, 300, "{}", err);
     t.expect(w3.appearanceKey() != w1.appearanceKey(), "seeds 5 and 6 share a world key");
     // every founder record is the pure function of (key, id)
     bool pure = true;
@@ -435,7 +436,7 @@ inline void testAppearanceBuild() {
 inline void testAppearanceOwner() {
     using namespace app;
     Test t("appear_owner");
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     std::string err;
     // births, predation, the minPopulation reseed
     const char* cfg = R"({"predatorCount":8,"predatorEconomy":true,"minPopulation":260,"interactCooldown":0.5,"reproCooldown":2})";
@@ -458,8 +459,8 @@ inline void testAppearanceOwner() {
            w.totalBirths, w.totalDeathsPredation, w.totalReseeds, w.appearanceRecords().size());
     // a direct append, without the helper: detected at the next step, never re-bound
     {
-        OceanWorld v;
-        ofp::initWorld(v, 3, 1920, 1080, 240.0f, 50, nullptr, err);
+        OceanWorld v = legacyFixtureWorld<OceanWorld>();
+        ofp::initWorld(v, 3, 1920, 1080, 240.0f, 50, "{}", err);
         v.creatures.push_back(v.creatures.back());
         v.creatures.back().id = 999999;
         v.update(0.016f);
@@ -468,8 +469,8 @@ inline void testAppearanceOwner() {
     }
     // a same-count reorder: detected too
     {
-        OceanWorld v;
-        ofp::initWorld(v, 3, 1920, 1080, 240.0f, 50, nullptr, err);
+        OceanWorld v = legacyFixtureWorld<OceanWorld>();
+        ofp::initWorld(v, 3, 1920, 1080, 240.0f, 50, "{}", err);
         std::swap(v.creatures[3], v.creatures[7]);
         t.expect(!v.appearanceConsistent(), "a same-count reorder looks consistent");
         v.update(0.016f);
@@ -477,8 +478,8 @@ inline void testAppearanceOwner() {
     }
     // attachFounderAppearance keeps a direct append bound (the tests' addFish)
     {
-        OceanWorld v;
-        ofp::initWorld(v, 3, 1920, 1080, 240.0f, 50, nullptr, err);
+        OceanWorld v = legacyFixtureWorld<OceanWorld>();
+        ofp::initWorld(v, 3, 1920, 1080, 240.0f, 50, "{}", err);
         Fish f = v.creatures.back();
         v.creatures.push_back(f);
         v.markFounder(v.creatures.back());
@@ -493,11 +494,11 @@ inline void testAppearanceOwner() {
     // function of the key and its owner's id), the counters restart, and the
     // key is the seed's, whatever the object held before
     {
-        OceanWorld a, b;
-        ofp::initWorld(a, 31, 1920, 1080, 240.0f, 120, nullptr, err);
+        OceanWorld a = legacyFixtureWorld<OceanWorld>(); OceanWorld b = legacyFixtureWorld<OceanWorld>();
+        ofp::initWorld(a, 31, 1920, 1080, 240.0f, 120, "{}", err);
         for (int s = 0; s < 300; ++s) a.update(0.016f);
-        ofp::initWorld(a, 31, 1920, 1080, 240.0f, 120, nullptr, err);
-        ofp::initWorld(b, 31, 1920, 1080, 240.0f, 120, nullptr, err);
+        ofp::initWorld(a, 31, 1920, 1080, 240.0f, 120, "{}", err);
+        ofp::initWorld(b, 31, 1920, 1080, 240.0f, 120, "{}", err);
         bool pure = a.appearanceConsistent() && a.appearanceRecords().size() == 120;
         for (const auto& r : a.appearanceRecords()) {
             Genome want;
@@ -529,7 +530,7 @@ inline void testAppearanceNeutral() {
     for (const Case& c : cases) {
         // each world in turn from the same seed (the fingerprint's rng section reads the global engine)
         auto run = [&](const char* cfg, std::vector<ofp::Fingerprint>& fps, long long& births) {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             std::string err;
             if (!t.expect(ofp::initWorld(w, c.seed, 1920, 1080, 240.0f, c.pop, cfg, err), "%s: %s", c.name, err.c_str())) return;
             fps.push_back(ofp::fingerprint(w));
@@ -604,9 +605,9 @@ inline void testAppearanceDiversity() {
 inline void testAppearanceHash() {
     using namespace app;
     Test t("appear_hash");
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     std::string err;
-    ofp::initWorld(w, 9, 1920, 1080, 240.0f, 40, nullptr, err);
+    ofp::initWorld(w, 9, 1920, 1080, 240.0f, 40, "{}", err);
     for (int s = 0; s < 50; ++s) w.update(0.016f);
     const ofp::Fingerprint f0 = ofp::fingerprint(w);
     t.expect(f0.appShown, "appearance on by default is not shown");
@@ -671,7 +672,7 @@ inline void testAppearanceEval() {
 inline void testAppearanceShim() {
     using namespace app;
     Test t("appear_shim");
-    t.expect(oc_init(11, 1920, 1080, 240.0, 200, nullptr) == 1, "oc_init: %s", oc_last_error());
+    t.expect(oc_init(11, 1920, 1080, 240.0, 200, "{}") == 1, "oc_init: %s", oc_last_error());
     oc_step(400);
     oc_sync();
     const int n = oc_creature_count();
@@ -696,7 +697,7 @@ inline void testAppearanceShim() {
     // live keys: the knobs in [0, .25]; appearance itself only as it is
     t.expect(oc_set_param("appearance", 0) == 1, "the unchanged master key is not a no-op: %s", oc_last_error());
     t.expect(oc_set_param("appearance", 3) == 0, "a live appearance change was accepted");
-    t.expect(oc_init(11, 1920, 1080, 240.0, 200, nullptr) == 1, "oc_init: %s", oc_last_error());
+    t.expect(oc_init(11, 1920, 1080, 240.0, 200, "{}") == 1, "oc_init: %s", oc_last_error());
     t.expect(oc_set_param("patternMutation", 0.1) == 1 && g_world->ocfg.patternMutation == 0.1f, "patternMutation 0.1 refused");
     t.expect(oc_set_param("morphologyNovelProbability", 0.25) == 1, "morphologyNovelProbability 0.25 refused: %s", oc_last_error());
     t.expect(oc_set_param("patternNovelProbability", 0.26) == 0, "patternNovelProbability 0.26 accepted");

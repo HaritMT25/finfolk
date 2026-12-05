@@ -1,3 +1,4 @@
+#include "legacy_policy_fixture.hpp"
 #pragma once
 // ocean_body_plan_tests.hpp — the M2a body-plan preview's unit checks
 // (src/ocean/physical_genome.hpp, src/ocean/body_plan.hpp, OceanWorld's
@@ -729,7 +730,7 @@ inline void testBodyDevelop() {
 inline void testBodyOwner() {
     using namespace body;
     Test t("body_owner");
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     std::string err;
     const char* cfg = R"({"bodyPlanPreviewEnabled":true,"predatorCount":8,"predatorEconomy":true,"minPopulation":260,"interactCooldown":0.5,"reproCooldown":2})";
     t.expect(ofp::initWorld(w, 23, 1920, 1080, 240.0f, 300, cfg, err), "init: %s", err.c_str());
@@ -776,7 +777,7 @@ inline void testBodyOwner() {
     }
     // a direct append, without the helper: detected at the next step
     {
-        OceanWorld v;
+        OceanWorld v = legacyFixtureWorld<OceanWorld>();
         ofp::initWorld(v, 3, 1920, 1080, 240.0f, 50, R"({"bodyPlanPreviewEnabled":true})", err);
         v.creatures.push_back(v.creatures.back());
         v.creatures.back().id = 999999;
@@ -785,7 +786,7 @@ inline void testBodyOwner() {
     }
     // a same-count reorder
     {
-        OceanWorld v;
+        OceanWorld v = legacyFixtureWorld<OceanWorld>();
         ofp::initWorld(v, 3, 1920, 1080, 240.0f, 50, R"({"bodyPlanPreviewEnabled":true})", err);
         std::swap(v.creatures[3], v.creatures[7]);
         t.expect(!v.bodyPlanConsistent(), "a same-count reorder looks consistent");
@@ -794,7 +795,7 @@ inline void testBodyOwner() {
     }
     // a broken appearance array breaks the body plan too
     {
-        OceanWorld v;
+        OceanWorld v = legacyFixtureWorld<OceanWorld>();
         ofp::initWorld(v, 3, 1920, 1080, 240.0f, 50, R"({"bodyPlanPreviewEnabled":true})", err);
         ofp::field<ofp::peek::OwAppBodyTest>(v).pop_back();
         v.update(0.016f);
@@ -802,7 +803,7 @@ inline void testBodyOwner() {
     }
     // attachFounderAppearance keeps a direct append bound (both arrays)
     {
-        OceanWorld v;
+        OceanWorld v = legacyFixtureWorld<OceanWorld>();
         ofp::initWorld(v, 3, 1920, 1080, 240.0f, 50, R"({"bodyPlanPreviewEnabled":true})", err);
         Fish f = v.creatures.back();
         v.creatures.push_back(f);
@@ -815,7 +816,7 @@ inline void testBodyOwner() {
     }
     // init again on the same object: rebuilt from the key; the counters restart
     {
-        OceanWorld a, b;
+        OceanWorld a = legacyFixtureWorld<OceanWorld>(); OceanWorld b = legacyFixtureWorld<OceanWorld>();
         const char* on = R"({"bodyPlanPreviewEnabled":true})";
         ofp::initWorld(a, 31, 1920, 1080, 240.0f, 120, on, err);
         for (int s = 0; s < 300; ++s) a.update(0.016f);
@@ -832,7 +833,7 @@ inline void testBodyOwner() {
     }
     // an empty world: no records, consistent; the reseed floor then builds them
     {
-        OceanWorld v;
+        OceanWorld v = legacyFixtureWorld<OceanWorld>();
         ofp::initWorld(v, 5, 1920, 1080, 240.0f, 0, R"({"bodyPlanPreviewEnabled":true,"minPopulation":0})", err);
         v.update(0.016f);
         const bool empty = v.bodyPlanConsistent() && v.bodyPlanOwners().empty() && v.bodyPlanEnabled();
@@ -842,8 +843,8 @@ inline void testBodyOwner() {
     }
     // off: nothing kept
     {
-        OceanWorld v;
-        ofp::initWorld(v, 5, 1920, 1080, 240.0f, 40, nullptr, err);
+        OceanWorld v = legacyFixtureWorld<OceanWorld>();
+        ofp::initWorld(v, 5, 1920, 1080, 240.0f, 40, "{}", err);
         v.update(0.016f);
         t.expect(!v.bodyPlanEnabled() && !v.bodyPlanInitEnabled() && v.bodyPlanOwners().empty() && v.bodyPlanConsistent() &&
                  !ofp::fingerprint(v).bodyShown, "the preview off keeps or shows something");
@@ -868,7 +869,7 @@ inline void testBodyNeutral() {
     };
     for (const Case& c : cases) {
         auto run = [&](const char* cfg, std::vector<ofp::Fingerprint>& fps, long long& births) {
-            OceanWorld w;
+            OceanWorld w = legacyFixtureWorld<OceanWorld>();
             std::string err;
             if (!t.expect(ofp::initWorld(w, c.seed, 1920, 1080, 240.0f, 300, cfg, err), "%s: %s", c.name, err.c_str())) return;
             fps.push_back(ofp::fingerprint(w));
@@ -898,7 +899,7 @@ inline void testBodyNeutral() {
 inline void testBodyHash() {
     using namespace body;
     Test t("body_hash");
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     std::string err;
     ofp::initWorld(w, 9, 1920, 1080, 240.0f, 40, R"({"bodyPlanPreviewEnabled":true})", err);
     for (int s = 0; s < 50; ++s) w.update(0.016f);
@@ -939,7 +940,7 @@ inline void testBodyHash() {
     t.expect(f2.body != f0.body && f2.cfg == f0.cfg && f2.all == f0.all, "a knob is not hashed in body only");
     t.expect(ofp::fingerprint(w) == f2, "fingerprinting is not pure");
     // a knob off its default shows the section with the preview off; the defaults do not
-    OceanWorld v;
+    OceanWorld v = legacyFixtureWorld<OceanWorld>();
     ofp::initWorld(v, 9, 1920, 1080, 240.0f, 40, R"({"physicalNovelProbability":0.1})", err);
     t.expect(ofp::fingerprint(v).bodyShown && !v.bodyPlanEnabled(), "a knob off its default is not shown");
 }
@@ -989,7 +990,7 @@ inline void testBodyNumbers() {
         for (const Vec3& v : p.p) { hs.addf(v.x); hs.addf(v.y); hs.addf(v.z); }
         for (int i = 0; i < kSamples; ++i) for (float a : sampleCoords().s[i].a) hs.addf(a);
     }
-    OceanWorld w;
+    OceanWorld w = legacyFixtureWorld<OceanWorld>();
     std::string err;
     ofp::initWorld(w, 77, 1920, 1080, 240.0f, 250, R"({"bodyPlanPreviewEnabled":true,"predatorCount":3})", err);
     for (int s = 0; s < 1500; ++s) w.update(0.016f);
@@ -1084,7 +1085,7 @@ inline void testBodyShim() {
         t.expect(acceptedBad == 0, "%ld malformed physical knobs accepted by oc_init", acceptedBad);
         t.expect(oc_creature_count() == n0 && g_world->bodyPlanEnabled(), "a refused oc_init changed the world");
         std::string err;
-        SimConfig sc;
+        SimConfig sc = legacyFixtureConfig();
         OceanConfig oc;
         t.expect(readOceanJson(R"({"physicalMutation":0.25,"physicalNovelProbability":0})", sc, oc, err) && oc.physicalMutation == 0.25f &&
                  oc.physicalNovelProbability == 0.0f, "the knobs' bounds themselves refused: %s", err.c_str());
@@ -1104,7 +1105,7 @@ inline void testBodyShim() {
     t.expect(oc_init(11, 1920, 1080, 240.0, 50, R"({"hydrodynamicsEnabled":false,"bodyPlanPreviewEnabled":1,"appearance":2})") == 1,
              "hydrodynamicsEnabled false / the preview with shapes only refused: %s", oc_last_error());
     // off: nothing exported
-    t.expect(oc_init(11, 1920, 1080, 240.0, 50, nullptr) == 1, "oc_init: %s", oc_last_error());
+    t.expect(oc_init(11, 1920, 1080, 240.0, 50, "{}") == 1, "oc_init: %s", oc_last_error());
     oc_sync();
     t.expect(oc_body_plan_enabled() == 0 && oc_body_count() == 0 && oc_creature_physical() == nullptr && oc_creature_body_metrics() == nullptr,
              "the preview off still exports");

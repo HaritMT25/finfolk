@@ -7,8 +7,8 @@
 // ----------------------------------------------------------------------------
 // SimConfig — runtime-tunable simulation parameters.
 //
-// Every default below equals the value that used to be hard-coded, so a run
-// with no flags behaves exactly as before. World holds one of these (World::cfg)
+// Fresh worlds use Genome v2. File readers explicitly restore the legacy
+// policy before reading historical configurations. World holds one (World::cfg)
 // and reads from it instead of compile-time constants, so these can be set from
 // the command line without recompiling.
 //
@@ -180,11 +180,11 @@ struct SimConfig {
     int   genomeInitMin   = GENOME_INITIAL_MIN;  // initial gene-count range (low)
     int   genomeInitMax   = GENOME_INITIAL_MAX;  // initial gene-count range (high)
     float mutationMultiplier = 1.0f;             // scales the per-birth mutation rate
-    WeightMutationMode weightMutationMode = WeightMutationMode::Legacy;
-    int genomeVersion = 1;
-    bool biasGenes = false;
+    WeightMutationMode weightMutationMode = WeightMutationMode::Saturating;
+    int genomeVersion = 2;
+    bool biasGenes = true;
     int hiddenNeurons = MAX_INTERNAL_NEURONS;
-    int brainEvalVersion = 1;
+    int brainEvalVersion = 2;
 
     // --- Currents (ocean flow; off by default) ---
     float currentStrength = 0.0f;   // peak flow speed, world units/sec (0 = off)
@@ -474,6 +474,20 @@ struct SimConfig {
         return o.str();
     }
 };
+
+// File compatibility is independent of the fresh-world defaults above.
+inline void applyLegacyGenomePolicy(SimConfig& c) {
+    c.genomeVersion = 1;
+    c.brainEvalVersion = 1;
+    c.weightMutationMode = WeightMutationMode::Legacy;
+    c.biasGenes = false;
+    c.hiddenNeurons = MAX_INTERNAL_NEURONS;
+}
+inline SimConfig legacySimConfig() {
+    SimConfig c;
+    applyLegacyGenomePolicy(c);
+    return c;
+}
 
 inline BrainSchema brainSchema(const SimConfig& config) {
     return {

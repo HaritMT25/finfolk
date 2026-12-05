@@ -1,3 +1,4 @@
+#include "legacy_policy_fixture.hpp"
 #include <array>
 #include <limits>
 #include "core/checkpoint_io.hpp"
@@ -11,7 +12,7 @@
 
 namespace {
 SimConfig config(bool bias = true) {
-    SimConfig c; c.genomeVersion = 2; c.biasGenes = bias; c.brainEvalVersion = 2;
+    SimConfig c = legacyFixtureConfig(); c.genomeVersion = 2; c.biasGenes = bias; c.brainEvalVersion = 2;
     c.weightMutationMode = WeightMutationMode::Saturating; return c;
 }
 struct Event { char kind; int lo, hi; double value; };
@@ -66,7 +67,7 @@ std::string configBytes(const SimConfig& c) {
 }
 void readerRefusals() {
     for (bool v2 : {false, true}) {
-        SimConfig c = v2 ? config() : SimConfig{};
+        SimConfig c = v2 ? config() : legacyFixtureConfig();
         c.clusterMap = c.reproLog = true;
         const auto before = configBytes(c);
         std::vector<const char*> cases = {
@@ -86,7 +87,7 @@ void readerRefusals() {
         for (const char* text : cases) {
             jsonm::Value root; std::string error;
             G2_CHECK(jsonm::Parser::parse(text, root, error), "direct reader fixture parses");
-            G2_CHECK(!checkpoint::readConfig(root, c, error) && !error.empty(), "direct reader refusal");
+            G2_CHECK(!checkpoint::readConfig(root, c, error, nullptr, false) && !error.empty(), "direct reader refusal");
             G2_CHECK(configBytes(c) == before, "direct reader preserves every config byte");
             if (std::string(text).find("bogus") != std::string::npos)
                 G2_CHECK(error == "weightMutationMode must be legacy or saturating", "unknown policy diagnostic");
@@ -95,7 +96,7 @@ void readerRefusals() {
             if (std::string(text).find("targetFood\":321,\"targetFood") != std::string::npos)
                 G2_CHECK(error == "repeated config member targetFood", "duplicate non-policy diagnostic");
             if (std::string(text).find("80.5") != std::string::npos)
-                G2_CHECK(error == "targetFood must be a whole number that fits an int", "raw non-policy diagnostic");
+                G2_CHECK(error == "targetFood = 80.5: must be a whole number that fits an int", "raw non-policy diagnostic");
         }
         if (!v2) {
             // Main's v1 reader accepts ordinary repeated members. Only the
@@ -110,7 +111,7 @@ void readerRefusals() {
     }
 }
 void lateTransplantRefusal() {
-    World w; w.cfg = config(); w.cfg.predatorBrain = false;
+    World w = legacyFixtureWorld<World>(); w.cfg = config(); w.cfg.predatorBrain = false;
     w.cfg.predatorSpeed = 100; w.cfg.predatorMinSpeed = 101;
     w.init(640, 480, 3);
     G2_CHECK(!predatorBrainConfigError(w.cfg), "late transplant coherent receiver");
@@ -124,7 +125,7 @@ void lateTransplantRefusal() {
              rng.state() == rs && w.predRng_.state() == ps, "late transplant preserves config and RNG streams");
 }
 void lateConversionRefusal() {
-    World w; w.cfg.predatorBrain = true; w.cfg.predatorCount = 2; w.init(640, 480, 3);
+    World w = legacyFixtureWorld<World>(); w.cfg.predatorBrain = true; w.cfg.predatorCount = 2; w.init(640, 480, 3);
     // All prey and the first predator convert before the invalid last predator.
     w.predators.back().genome.clear();
     const auto before = checkpoint::serialize(w, "test"), cfgBefore = configBytes(w.cfg);
@@ -227,11 +228,11 @@ void mutation() {
     G2_CHECK(g.size()==2&&g[0].sourceType==1&&g[0].sinkNum==1&&g[0].weight==0&&g[1].weight==0,"full reset structural order");
 }
 void persistence() {
-    rng.seed(21);World w;w.cfg=config();w.cfg.minPopulation=5;w.cfg.predatorBrain=true;w.cfg.predatorPrimer=true;w.cfg.predatorCount=2;
+    rng.seed(21);World w = legacyFixtureWorld<World>();w.cfg=config();w.cfg.minPopulation=5;w.cfg.predatorBrain=true;w.cfg.predatorPrimer=true;w.cfg.predatorCount=2;
     w.init(640,480,5);
     for(const auto& c:w.creatures)G2_CHECK(c.genome.schema==brainSchema(w.cfg)&&typeMasksMatch(c.genome,c.nnet),"prey founder propagation");
     for(const auto& p:w.predators)G2_CHECK(p.genome.schema==brainSchema(w.cfg)&&p.genome[0].weight==logweight::store(logweight::quantizeLegacy(24576)),"predator founder primer");
-    const auto good=checkpoint::serialize(w,"test");World restored;restored.cfg.clusterMap=true;restored.cfg.reproLog=true;std::string error;
+    const auto good=checkpoint::serialize(w,"test");World restored = legacyFixtureWorld<World>();restored.cfg.clusterMap=true;restored.cfg.reproLog=true;std::string error;
     G2_CHECK(checkpoint::deserialize(good,restored,error),"v2 checkpoint roundtrip");
     G2_CHECK(checkpoint::serialize(restored,"test")==good,"v2 exact roundtrip bytes");
     G2_CHECK(restored.cfg.clusterMap&&restored.cfg.reproLog,"caller analysis settings retained");
@@ -253,7 +254,7 @@ void persistence() {
     rejectBeforeInit(good,[](auto& j){member(member(j,"config"),"biasGenes").type=jsonm::Value::Type::Null;});
     rejectBeforeInit(good,[](auto& j){auto& c=member(j,"config");c.obj.push_back(c.obj.front());});
     // Schema mismatch is hard even with the physics override.
-    World receiver;receiver.cfg.minPopulation=0;receiver.init(640,480,3);
+    World receiver = legacyFixtureWorld<World>();receiver.cfg.minPopulation=0;receiver.init(640,480,3);
     transplant::Options options;options.allowMismatch=true; options.predatorsFrom="donor";
     const auto receiverBefore=checkpoint::serialize(receiver,"test");
     const auto rngBefore=rng.state(), predBefore=receiver.predRng_.state();
@@ -262,7 +263,7 @@ void persistence() {
     G2_CHECK(checkpoint::serialize(receiver,"test")==receiverBefore&&rng.state()==rngBefore&&receiver.predRng_.state()==predBefore,"transplant atomic refusal");
 }
 void conversion() {
-    rng.seed(81);World w;w.cfg.minPopulation=0;w.cfg.predatorBrain=true;w.cfg.predatorCount=2;w.init(640,480,3);w.frame=12;
+    rng.seed(81);World w = legacyFixtureWorld<World>();w.cfg.minPopulation=0;w.cfg.predatorBrain=true;w.cfg.predatorCount=2;w.init(640,480,3);w.frame=12;
     for(auto& c:w.creatures)c.nnet.neurons[0].output=-.25f;
     const auto old=w.creatures;const auto ps=w.predRng_.state();const auto rs=rng.state();
     std::string error;const std::string sha(64,'a');
@@ -272,7 +273,7 @@ void conversion() {
         G2_CHECK(w.creatures[i].id==old[i].id&&w.creatures[i].lineageId==old[i].lineageId&&w.creatures[i].nnet.neurons[0].output==-.25f,"conversion state and lineage");
         for(size_t k=0;k<old[i].genome.size();++k){const auto& a=old[i].genome[k];const auto& b=w.creatures[i].genome[k];G2_CHECK(b.sourceNum==(a.sourceType?a.sourceNum%NUM_SENSES:a.sourceNum%12)&&b.weight==logweight::store(logweight::quantizeLegacy(a.weight)),"conversion canonical decoded endpoints");}
     }
-    const auto text=checkpoint::serialize(w,"test");World r;
+    const auto text=checkpoint::serialize(w,"test");World r = legacyFixtureWorld<World>();
     G2_CHECK(checkpoint::deserialize(text,r,error)&&checkpoint::serialize(r,"test")==text,"conversion provenance roundtrip");
     G2_CHECK(!convertWorldToGenomeV2(w,true,sha,error),"no implicit reconversion");
     g2pr1::rejectBeforeInit(text,[](auto& j){g2pr1::member(g2pr1::member(g2pr1::member(j,"brainPolicy"),"conversionProvenance"),"sourceFrame")=g2pr1::number(13);});

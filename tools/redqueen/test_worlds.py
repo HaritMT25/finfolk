@@ -14,8 +14,10 @@ import os
 import shutil
 import stat
 import sys
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -261,6 +263,58 @@ class TestRegistry(unittest.TestCase):
         self.assertEqual(res[res.index("--headless") + 1], "197000000")
         self.assertEqual(res[res.index("--csv") + 1], "seg001/run.csv")
 
+    def test_genome_policy_capability(self):
+        reg = worlds.register(self.arena, "ns")
+        w, sched = reg["worlds"][0], reg["schedule"]
+        for advertised in (False, True):
+            exe = os.path.join(self.tmp, "engine")
+            wr(exe, "#!/bin/sh\nprintf '%s\\n' '" +
+               ("--genome-version N" if advertised else "--headless N") + "'\n")
+            os.chmod(exe, 0o755)
+            support = worlds.supports_genome_policy(exe)
+            self.assertEqual(support, advertised)
+            old = worlds.segment_args(w, sched, "seg000", 0)
+            fresh = worlds.segment_args(w, sched, "seg000", 0, genome_policy_supported=support)
+            self.assertEqual(fresh, old if not support else
+                             w["config_args"] + ["--genome-version", "1"] + old[len(w["config_args"]):])
+            resumed = worlds.segment_args(w, sched, "seg001", 100, "old.json",
+                                          genome_policy_supported=support)
+            self.assertNotIn("--genome-version", resumed)
+            forked = worlds.segment_args(w, sched, "fork", 100, "old.json", 1234,
+                                         genome_policy_supported=support)
+            self.assertEqual(forked, worlds.segment_args(w, sched, "fork", 100, "old.json", 1234))
+
+    def test_genome_policy_probe_failures(self):
+        exe = os.path.join(self.tmp, "engine")
+        for text in ("--genome-version N", "no policy"):
+            wr(exe, "#!/bin/sh\nprintf '%s\\n' '" + text + "'\nexit 7\n")
+            os.chmod(exe, 0o755)
+            with self.assertRaisesRegex(worlds.WorldsError, "engine --help failed: exit 7"):
+                worlds.supports_genome_policy(exe)
+        reg = worlds.register(self.arena, "ns")
+        with mock.patch.object(worlds, "restart_records") as restarts:
+            with self.assertRaisesRegex(worlds.WorldsError, "engine --help failed: exit 7"):
+                worlds.Supervisor(self.tmp, reg, self.tmp, exe, EXE_SHA, None, lambda m: None)
+            restarts.assert_not_called()
+        args = argparse.Namespace(root=self.tmp, allow_placeholder=False, archive_root=None, binary=exe)
+        with mock.patch.object(worlds, "load_registry", return_value=(reg, "hash")), \
+             mock.patch.object(worlds, "bind_root", return_value=self.tmp), \
+             mock.patch.object(worlds, "reconcile_restarts"), \
+             mock.patch.object(worlds, "pin_binary", return_value=(exe, EXE_SHA)), \
+             mock.patch.object(worlds, "effective_worlds") as effective:
+            with self.assertRaisesRegex(worlds.WorldsError, "engine --help failed: exit 7"):
+                worlds.f1(args, lambda m: None)
+            effective.assert_not_called()
+        with self.assertRaisesRegex(worlds.WorldsError, "engine --help failed"):
+            worlds.supports_genome_policy(os.path.join(self.tmp, "missing"))
+        with mock.patch.object(worlds.subprocess, "run", side_effect=subprocess.SubprocessError("injected")):
+            with self.assertRaisesRegex(worlds.WorldsError, "engine --help failed: injected"):
+                worlds.supports_genome_policy(exe)
+        for text, expected in (("[--genome-version]", True), ("--genome-version,", True),
+                               ("--genome-version-extra", False), ("x--genome-version", False)):
+            wr(exe, "#!/bin/sh\nprintf '%s\\n' '" + text + "'\n")
+            self.assertEqual(worlds.supports_genome_policy(exe), expected)
+
     def test_verify_config(self):
         """P1 (1): the effective configuration in a checkpoint is checked against the registry."""
         flags = dict(ARENA["common"], **ARENA["treatments"]["A"])
@@ -389,7 +443,9 @@ def supervisor(root, reg, ar, **kw):
     for k, v in kw.items():
         setattr(a, k, v)
     msgs = []
-    return worlds.Supervisor(root, reg, ar, "/bin/false", EXE_SHA, a, msgs.append), msgs
+    # Successful empty --help represents a pinned pre-v2 engine. These unit
+    # fixtures never launch a segment; /bin/false is now correctly refused.
+    return worlds.Supervisor(root, reg, ar, "/bin/true", EXE_SHA, a, msgs.append), msgs
 
 
 class TestSupervisor(unittest.TestCase):
@@ -1051,7 +1107,7 @@ class TestSupervisor(unittest.TestCase):
             src = os.path.join(self.tmp, "F1src.json")
             wr(src, ckpt.dumps(mk_cp(frame=1, cfg_extra=cfg_for(reg["worlds"][0]["flags"]))))
             exe = os.path.join(self.tmp, "fake_engine")
-            wr(exe, '#!/bin/sh\nout=""; prev=""\nfor a in "$@"; do\n  if [ "$prev" = "--save-checkpoint" ]; '
+            wr(exe, '#!/bin/sh\n[ "$1" = "--help" ] && exit 0\nout=""; prev=""\nfor a in "$@"; do\n  if [ "$prev" = "--save-checkpoint" ]; '
                     'then out="$a"; fi\n  prev="$a"\ndone\ncp "%s" "$out"\n' % src)
             os.chmod(exe, 0o755)
             worlds.release_archives()

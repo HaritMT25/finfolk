@@ -726,7 +726,7 @@ EVO_EXPORT int oc_set_param(const char* name, double value) {
     SimConfig cfg = g_world->cfg;
     OceanConfig oc = g_world->ocfg;
     std::string err;
-    if (!readOceanJson(json.c_str(), cfg, oc, err)) { g_error = "internal: " + err; return 0; }
+    if (!readOceanJson(json.c_str(), cfg, oc, err, false)) { g_error = "internal: " + err; return 0; }
     clampConfig(cfg);
     // Check what was stored, not the double: 1e-100 is a 0 float, 1e300 an
     // infinite one.
@@ -737,6 +737,29 @@ EVO_EXPORT int oc_set_param(const char* name, double value) {
     g_world->cfg = cfg;
     g_world->ocfg = oc;
     return 1;
+}
+
+// Memory-image saves and Turbo use the same save-time refusal as Classic.
+// No step or legacy arithmetic changes. The scan runs only at a copy boundary.
+EVO_EXPORT const char* oc_save_error() {
+    g_error.clear();
+    if (!g_world || (g_world->cfg.genomeVersion == 1 &&
+                    g_world->cfg.weightMutationMode == WeightMutationMode::Legacy)) return g_error.c_str();
+    auto finite = [&](float value, const char* field) {
+        if (std::isfinite(value)) return true;
+        g_error = std::string("cannot save: ") + field + " is not finite (overflow)";
+        return false;
+    };
+    if (!checkpoint::finitePopulations(*g_world, finite)) return g_error.c_str();
+    for (const auto& c : g_world->creatures) {
+        if (!finite(c.depth, "creatures.depth") || !finite(c.vz, "creatures.vz") ||
+            !finite(c.bodyBuoy, "creatures.bodyBuoy")) return g_error.c_str();
+    }
+    for (const auto& f : g_world->food)
+        if (!finite(f.depth, "food.depth") || !finite(f.size, "food.size") || !finite(f.age, "food.age")) return g_error.c_str();
+    for (const auto& p : g_world->predators)
+        if (!finite(p.depth, "predators.depth") || !finite(p.pitch, "predators.pitch")) return g_error.c_str();
+    return g_error.c_str();
 }
 
 EVO_EXPORT const char* oc_last_error() { return g_error.c_str(); }

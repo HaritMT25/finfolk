@@ -163,7 +163,7 @@ inline void mutationChecks() {
 
             Predator parent, pl, ps;
             parent.genome = p1.genome;
-            SimConfig lc, sc;
+            SimConfig lc = legacyFixtureConfig(), sc = legacyFixtureConfig();
             sc.weightMutationMode = WeightMutationMode::Saturating;
             RandomGen lr(seed), sr(seed);
             predbrain::inheritGenome(pl, parent, lc, lr);
@@ -178,7 +178,7 @@ inline void mutationChecks() {
 
 inline void malformedChecks() {
     rng.seed(5150u);
-    World source;
+    World source = legacyFixtureWorld<World>();
     source.cfg.weightMutationMode = WeightMutationMode::Saturating;
     source.cfg.predatorBrain = true;
     source.cfg.predatorCount = 1;
@@ -306,7 +306,7 @@ inline void worldBirthChecks() {
             std::string mainStates[2], predStates[2];
             for (int mode = 0; mode < 2; ++mode) {
                 rng.seed(seed);
-                World w;
+                World w = legacyFixtureWorld<World>();
                 w.cfg.weightMutationMode = mode ? WeightMutationMode::Saturating : WeightMutationMode::Legacy;
                 w.cfg.minPopulation = w.cfg.targetFood = 0;
                 w.cfg.foodSpawnBase = w.cfg.foodSpawnAmp = w.cfg.metabolicRate = 0;
@@ -362,7 +362,7 @@ inline void metadataChecks() {
         R"({"metadataVersion":1,"genomeVersion":1,"weightEncoding":"signed-int16-div8192","weightMutationMode":"saturating","wiringMode":"legacyModulo","biasGenes":false,"rewireMode":"fullReset","genomeLengthMutationMode":"legacy","brainEvalVersion":1,"hiddenNeurons":12,"decoderVersion":1,"weightTableVersion":0,"fastTanh":false,"geneCostModel":"linear","geneCostReference":80,"predatorGeneCostModel":"none","preySensorSet":"classic.prey.sensors.v1","preyActionSet":"classic.prey.actions.v1","preySensorCount":41,"preyActionCount":12,"predatorBrain":true,"predatorSensorSet":"classic.predator.sensors.v1","predatorActionSet":"classic.predator.actions.v1","predatorSensorCount":21,"predatorActionCount":2,"predatorHiddenNeurons":12,"predatorSensorSetVersion":1,"conversionProvenance":null})"
     };
     for (int brain = 0; brain < 2; ++brain) {
-        SimConfig c;
+        SimConfig c = legacyFixtureConfig();
         c.predatorBrain = brain;
         c.weightMutationMode = WeightMutationMode::Saturating;
         std::string text, error;
@@ -373,7 +373,7 @@ inline void metadataChecks() {
         CHECK(jsonm::Parser::parse(literals[brain], expected, error));
         CHECK(checkpoint::v3::sameValue(member(actual, "brainPolicy"), expected));
     }
-    SimConfig c;
+    SimConfig c = legacyFixtureConfig();
     c.weightMutationMode = WeightMutationMode::Saturating;
     c.predatorBrain = c.predatorPrimer = true;
     c.predatorCount = 1;
@@ -405,7 +405,7 @@ inline void continuationChecks() {
         for (WeightMutationMode mode :
              {WeightMutationMode::Legacy, WeightMutationMode::Saturating}) {
             rng.seed(5150u);
-            World uninterrupted;
+            World uninterrupted = legacyFixtureWorld<World>();
             configure(uninterrupted, brain, mode);
             uninterrupted.init(900, 700, 260);
             if (!brain && mode == WeightMutationMode::Saturating)
@@ -428,7 +428,7 @@ inline void continuationChecks() {
                 checkpoint::serialize(uninterrupted, "test");
 
             rng.seed(777u);
-            World resumed;
+            World resumed = legacyFixtureWorld<World>();
             resumed.cfg.weightMutationMode =
                 mode == WeightMutationMode::Legacy ?
                 WeightMutationMode::Saturating : WeightMutationMode::Legacy;
@@ -443,7 +443,7 @@ inline void continuationChecks() {
             CHECK(checkpoint::serialize(resumed, "test") == expected);
 
             rng.seed(5150u);
-            World repeated;
+            World repeated = legacyFixtureWorld<World>();
             configure(repeated, brain, mode);
             repeated.init(900, 700, 260);
             if (!brain && mode == WeightMutationMode::Saturating)
@@ -459,7 +459,7 @@ inline void continuationChecks() {
     for (WeightMutationMode mode :
          {WeightMutationMode::Legacy, WeightMutationMode::Saturating}) {
         rng.seed(42u);
-        World w;
+        World w = legacyFixtureWorld<World>();
         w.cfg.weightMutationMode = mode;
         w.cfg.minPopulation = 0;
         w.cfg.maxPopulation = 20;
@@ -487,7 +487,7 @@ inline void continuationChecks() {
     // Both old formats reject non-legacy, mistyped, and repeated policy keys.
     for (bool brain : {false, true}) {
         rng.seed(42u);
-        World old;
+        World old = legacyFixtureWorld<World>();
         old.cfg.predatorBrain = brain;
         old.cfg.predatorCount = 1;
         old.init(640, 480, 3);
@@ -503,7 +503,7 @@ inline void continuationChecks() {
 
     {
         rng.seed(5150u);
-        World donor;
+        World donor = legacyFixtureWorld<World>();
         configure(donor, true, WeightMutationMode::Saturating);
         donor.init(900, 700, 260);
         const std::string donorText = checkpoint::serialize(donor, "test");
@@ -516,7 +516,7 @@ inline void continuationChecks() {
         std::string manifest, error;
         CHECK(transplant::apply(arena, options, donorText, manifest, error));
 
-        World loaded;
+        World loaded = legacyFixtureWorld<World>();
         CHECK(checkpoint::deserialize(checkpoint::serialize(arena, "test"), loaded, error));
         for (bool allow : {false, true}) {
             options.allowMismatch = allow;
@@ -530,7 +530,7 @@ inline void continuationChecks() {
                 CHECK(checkpoint::serialize(receiver, "test") == before);
                 CHECK(rng.state() == rngBefore);
             }
-            World narrow;
+            World narrow = legacyFixtureWorld<World>();
             narrow.cfg = donor.cfg;
             narrow.cfg.genomeMinLength = narrow.cfg.genomeMaxLength = 16;
             narrow.cfg.genomeInitMin = narrow.cfg.genomeInitMax = 16;
@@ -552,7 +552,7 @@ inline void continuationChecks() {
 
 static void test_genome_v2_pr1() {
     std::printf("Genome v2 PR 1...\n");
-    SimConfig defaults;
+    SimConfig defaults = legacyFixtureConfig();
     CHECK(defaults.weightMutationMode == WeightMutationMode::Legacy);
     CHECK(defaults.dump().find("weightMutationMode") == std::string::npos);
     g2pr1::mutationChecks();
