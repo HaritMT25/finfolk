@@ -16,6 +16,11 @@ from the recorded low water. Code/results must match the uninstrumented binary.
 Wasm: instrument a COPY of the optimized binary at every stack-pointer write,
 using a global low water (no extra frames). Require <=65536 bytes and exact output.
 Both targets compare the callback marker separately from whole-path peaks.
+Modes 0-2 cover receipt-off, receipt-on and a dynamic null receipt in the interior
+and at a wall. Modes 3-7 cover receipt-on callbacks only (plain, reserve transaction,
+4 KiB live frame, early refusal, and 4 KiB early refusal). Their callback-depth
+numbers do not establish receipt-off callback headroom. Unit differential tests
+exercise receipt-off callbacks and contact refusals separately from this meter.
 Wasm must not grow on any path. Native must not grow either unless the run
 passes --native-allowance BYTES explicitly (PR #115's coordinator allowed 256);
 any growth is printed with its size and needs a frame explanation in the report.
@@ -188,8 +193,8 @@ def main():
                         allowance = args.native_allowance if target == 'native' else 0
                         assert peak <= base['peak'] + allowance and callback <= base['callback'] + allowance, (label, 'stack ceiling exceeded', base, row)
                         if peak > base['peak'] or callback > base['callback']:
-                            print(f'NATIVE_GROWTH_REQUIRES_FRAME_EXPLANATION,{label},peak+{peak-base["peak"]},'
-                                  f'callback+{callback-base["callback"]}', flush=True)
+                            print(f'NATIVE_GROWTH_REQUIRES_FRAME_EXPLANATION,{label},peak{peak-base["peak"]:+d},'
+                                  f'callback{callback-base["callback"]:+d}', flush=True)
     print('ocean_hydro_stack: PASS', flush=True)
 
 

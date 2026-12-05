@@ -532,6 +532,34 @@ inline std::size_t checkNoReceipt() {
             if(!before)require(receiptUnchangedExceptFailure(*receipt,*original)&&receipt->failure==kStepReserve,"source refusal stage/publication");
             ++cases;
         }
+        for(int failAt:{0,1,2}) {
+            // Mutate state and energy inputs between substeps. Receipt-off
+            // uses StepMemo; the independent scalar reference never does.
+            auto a=h.states[0],b=a,r=a;float ea=5,eb=5,er=5;
+            int onCalls=0,offCalls=0,referenceCalls=0;
+            auto source=[&](int& calls) {
+                return [&,count=&calls](int substep,HydroState& s,float& energy) {
+                    ++*count;
+                    s.com[1]-=float(substep+1);
+                    s.gasContent=h.coefficients[0].gasCapacity*.125f*float(substep+1);
+                    s.LWorld[substep]+=.03125f;
+                    energy-=.125f*float(substep+1);
+                    return substep!=failAt;
+                };
+            };
+            *receipt=sentinel<StepReceipt>();*original=*receipt;*expected=*receipt;
+            const bool before=stepHydroWithSource(h.coefficients[0],h.supports[0],h.config,{},.5f,0,a,ea,receipt.get(),{},source(onCalls));
+            const bool after=stepHydroWithSource(h.coefficients[0],h.supports[0],h.config,{},.5f,0,b,eb,nullptr,{},source(offCalls));
+            const bool oracle=referenceStep(h.coefficients[0],h.supports[0],h.config,{},.5f,0,r,er,expected.get(),{},source(referenceCalls));
+            require(oracle==(failAt==2)&&before==oracle&&after==oracle,"mutating source expected outcome");
+            require(sameBits(a,r)&&sameBits(b,r)&&sameBits(ea,er)&&sameBits(eb,er)&&sameBits(*receipt,*expected),"mutating source state/energy vs reference");
+            require(onCalls==(failAt==0?1:2)&&offCalls==onCalls&&referenceCalls==onCalls,"mutating source reaches each substep");
+            if(!oracle) {
+                auto failed=h.states[0];failed.status|=kStatusFailure;
+                require(sameBits(a,failed)&&sameBits(ea,5.0f)&&receiptUnchangedExceptFailure(*receipt,*original)&&receipt->failure==kStepReserve,"mutating source refusal is atomic");
+            }
+            ++cases;
+        }
         for(int fault=0;fault<18;++fault) {
             auto c=h.coefficients[0];auto a=state,b=state;auto config=cfg;auto support=h.supports[0];
             float ea=5,eb=5;HeldOuter held;
@@ -558,12 +586,24 @@ inline std::size_t checkNoReceipt() {
     hydroharness::Columns h;require(h.add(hydroharness::body("neutral"),5),"contact atomic setup");
     auto state=h.states[0];put(state.com,{0,-120,540});Loaded load;
     require(loadAt(h.coefficients[0],240,state,5,load),"contact atomic load");
-    ContactReceipt selected;V6 velocity{};
-    require(predictContact(h.coefficients[0],h.supports[0],load,{1920,1080,240,false},state,{},velocity,selected)&&selected.count>0,"contact selects manifold");
+    auto selected=std::make_unique<ContactReceipt>();V6 velocity{};
+    require(predictContact(h.coefficients[0],h.supports[0],load,{1920,1080,240,false},state,{},velocity,*selected)&&selected->count>0,"contact selects manifold");
     load.Meff={}; // selection is unchanged, then factorization fails.
-    auto contact=sentinel<ContactReceipt>();const auto saved=contact;
+    auto contact=std::make_unique<ContactReceipt>(sentinel<ContactReceipt>());const auto saved=std::make_unique<ContactReceipt>(*contact);
     velocity={{1,2,3,4,5,6}};const auto incoming=velocity;
-    require(!predictContact(h.coefficients[0],h.supports[0],load,{1920,1080,240,false},state,{},velocity,contact)&&sameBits(contact,saved)&&sameBits(velocity,incoming),"contact failure publishes nothing");++cases;
+    require(!predictContact(h.coefficients[0],h.supports[0],load,{1920,1080,240,false},state,{},velocity,*contact)&&sameBits(*contact,*saved)&&sameBits(velocity,incoming),"contact failure publishes nothing");++cases;
+    int count=37;
+    require(!predictContact(h.coefficients[0],h.supports[0],load,{1920,1080,240,false},state,{},velocity,count)&&count==37&&sameBits(velocity,incoming),"receipt-off contact failure publishes nothing");++cases;
+    // A bad support radius passes the load/solve stages and refuses at contact.
+    // Pin the public step's atomic failure with both receipt variants and the oracle.
+    auto support=h.supports[0];support.bounds[0]=INFINITY;
+    auto a=state,b=state,r=state,failed=state;failed.status|=kStatusFailure;
+    float ea=5,eb=5,er=5;
+    *receipt=sentinel<StepReceipt>();*original=*receipt;*expected=*receipt;
+    require(!stepHydro(h.coefficients[0],support,h.config,{},.5f,0,a,ea,receipt.get())&&receipt->failure==kStepContact,"step refuses at contact");
+    require(!stepHydro(h.coefficients[0],support,h.config,{},.5f,0,b,eb,nullptr),"receipt-off step refuses at contact");
+    require(!referenceStep(h.coefficients[0],support,h.config,{},.5f,0,r,er,expected.get(),{},acceptAll)&&expected->failure==kStepContact,"reference refuses at contact");
+    require(sameBits(a,failed)&&sameBits(b,r)&&sameBits(a,r)&&sameBits(ea,5.0f)&&sameBits(ea,eb)&&sameBits(ea,er)&&sameBits(*receipt,*expected)&&receiptUnchangedExceptFailure(*receipt,*original),"contact step refusal is atomic");++cases;
     return cases;
 }
 inline std::size_t checkMemo() {
@@ -630,26 +670,33 @@ inline std::size_t checkMemo() {
         }
         S3 singular{};S3 a{{1,2,3,4,5,6}},b=a;
         require(!invS3(singular,a)&&!memo.inverse(singular,b)&&sameBits(a,b),"memo refuses failed inverse");++cases;
-        // Failures are never cached: StepMemo is public, so pin it directly. Each
-        // failing input is repeated against a memo primed with a success; every
-        // repeat must refuse again, then the primed input must still match.
-        for(float gas:{-1.0f,float(INFINITY),float(NAN)}) {
-            StepMemo fresh;Loaded prime,expect;require(fresh.load(c,0,0,prime),"failure cache prime");
+        // Repeat each failure with both a cold memo and a successful entry.
+        // Failed loads reset output; failed inverses leave the sentinel intact.
+        const float nan=float(NAN),inf=float(INFINITY);
+        const float badGas[]={-1,inf,nan,std::nextafter(c.gasCapacity,inf)};
+        const float badFuel[]={-1,inf,nan,std::nextafter(fuelCapacity(c),inf)};
+        for(bool primed:{false,true}) for(bool fuelInput:{false,true}) for(int bad=0;bad<4;++bad) {
+            StepMemo fresh;Loaded prime,expect;
+            if(primed)require(fresh.load(c,0,0,prime),"failure cache prime");
+            const float gas=fuelInput?0:badGas[bad],fuel=fuelInput?badFuel[bad]:0;
             for(int repeat=0;repeat<3;++repeat) {
                 Loaded x,y;x.mass=y.mass=float(repeat+7);
-                const bool ex=evalLoad(c,gas,0,x),ey=fresh.load(c,gas,0,y);
+                const bool ex=evalLoad(c,gas,fuel,x),ey=fresh.load(c,gas,fuel,y);
                 require(!ex&&!ey&&sameBits(x,y),"memo load failure never cached, repeat "+std::to_string(repeat));++cases;
             }
-            Loaded again;require(evalLoad(c,0,0,expect)&&fresh.load(c,0,0,again)&&sameBits(expect,again),"memo load success survives failures");++cases;
+            Loaded again;require(evalLoad(c,0,0,expect)&&fresh.load(c,0,0,again)&&sameBits(expect,again),"memo load success after failures");++cases;
         }
-        {
-            StepMemo fresh;S3 prime;require(fresh.inverse(initial.inertia,prime),"inverse failure prime");
+        const S3 badInverses[]={singular,{{1,1,1,1,1,1}},{{1,-1,1,0,0,0}},
+                              {{1,1,1,nan,0,0}},{{inf,1,1,0,0,0}}};
+        for(bool primed:{false,true}) for(const auto& input:badInverses) {
+            StepMemo fresh;S3 prime;
+            if(primed)require(fresh.inverse(initial.inertia,prime),"inverse failure prime");
             for(int repeat=0;repeat<3;++repeat) {
                 S3 x{{1,2,3,4,5,float(repeat)}},y=x;
-                const bool ex=invS3(singular,x),ey=fresh.inverse(singular,y);
+                const bool ex=invS3(input,x),ey=fresh.inverse(input,y);
                 require(!ex&&!ey&&sameBits(x,y),"memo inverse failure never cached, repeat "+std::to_string(repeat));++cases;
             }
-            S3 expect,again;require(invS3(initial.inertia,expect)&&fresh.inverse(initial.inertia,again)&&sameBits(expect,again),"memo inverse success survives failures");++cases;
+            S3 expect,again;require(invS3(initial.inertia,expect)&&fresh.inverse(initial.inertia,again)&&sameBits(expect,again),"memo inverse success after failures");++cases;
         }
     }
     return cases;
