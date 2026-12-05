@@ -38,7 +38,7 @@
  *   in : {cmd:'probe', id, js, wasm, handoff, data: Uint8Array, bytes, expect}
  *        -> a saved world tried in this worker's module before the page
  *           opens it (a worker made only for that: web/ocean.js probeWorld)
- *   out: {type:'probe', id, ok, at, why, trap, data} (data: the image, back)
+ *   out: {type:'probe', id, ok, at, why, warn, trap, data} (data: the image, back; warn: opened, its water not drawn)
  * The page hands every worker the module's wasm as the Blob URL of the
  * bytes it pinned at start-up (web/ocean.js pinEngine): the same build the
  * page runs and names in its world files, whatever the server has now.
@@ -172,7 +172,10 @@ onmessage = function (e) {
     try { q = ensureModule(msg); } catch (err) { answer({ ok: false, why: "the engine did not load (" + err + ")" }); return; }
     q.then(function () {
       var r;
-      try { r = H.probeWorld(M, msg.data, msg.bytes, msg.expect); }
+      try {
+        if (msg.water) importScripts(msg.water);
+        r = H.probeWorld(M, msg.data, msg.bytes, msg.expect, self.EvoOceanWater);
+      }
       catch (err) {
         r = { ok: false, trap: err instanceof WebAssembly.RuntimeError,
               why: (err instanceof WebAssembly.RuntimeError ? "the engine stopped on it (" : "") + String(err && err.message || err) + (err instanceof WebAssembly.RuntimeError ? ")" : "") };

@@ -90,6 +90,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
+import { acquire } from "../tools/ocean_render_perf/lock.mjs";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
@@ -101,7 +102,7 @@ const PW = process.env.PLAYWRIGHT || "C:/Users/harit/gemini_bridge/node_modules/
 const BRAVE = process.env.BRAVE_EXE || "C:/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe";
 const BASE = String(arg("base", "http://localhost:8152")).replace(/\/$/, "");
 const OUT = path.resolve(String(arg("out", path.join(os.tmpdir(), "ocean_render_" + Date.now()))));
-const PARTS = String(arg("parts", "correctness,noperf,faults,timer,beam,iframe,perf")).split(",");
+const PARTS = String(arg("parts", "correctness,water,noperf,faults,timer,beam,iframe,perf")).split(",");
 const COUNTS = String(arg("counts", "500,1500,2500")).split(",").map((x) => (x === "big" ? x : Number(x)));
 const DUR = Number(arg("dur", 15000)), WARM = Number(arg("warm", 10000)), ROUNDS = Number(arg("rounds", 2));
 const CAMERAS = String(arg("cameras", "whole")).split(","), COLOURS = String(arg("colours", "appearance")).split(",");
@@ -128,7 +129,9 @@ function check(name, cond, info) {
   console.log((cond ? "  ok   " : "  FAIL ") + name + (info !== undefined ? "  " + JSON.stringify(info).slice(0, 600) : ""));
   if (!cond) fails++;
 }
-const LAUNCH_ARGS = ["--no-first-run", "--no-default-browser-check"];
+// --swiftshader: correctness-only software GPU on headless hosts (no performance claim).
+const LAUNCH_ARGS = ["--no-first-run", "--no-default-browser-check"].concat(arg("swiftshader", false) ?
+  ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : []);
 async function launch(label, opts = {}) {
   /* "": a temporary profile, made and removed by Playwright */
   const ctx = await chromium.launchPersistentContext("", {
@@ -288,6 +291,52 @@ async function manifestOf(page, label, extra = {}) {
 }
 
 /* ---------------- correctness ---------------- */
+// Active water fixture uses the production page and production snow/streak GLSL, after a real step.
+// Run alone headlessly: --parts water --swiftshader (the other performance parts require a real GPU).
+async function partWater() {
+  const release = await acquire("active-water shaders");
+  try {
+  const L = await launch("water", { init: () => {
+    const state = window.__waterGPU = { errors: [], logs: [], snow: 0, lines: 0 };
+    for (const C of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
+      if (!C) continue;
+      const p = C.prototype, sources = new WeakMap(), attached = new WeakMap();let current = null;
+      const hook = (name, f) => { const original = p[name];p[name] = function(...args) { return f.call(this, original, args); }; };
+      hook("shaderSource", function(f,a) { sources.set(a[0],a[1]);return f.apply(this,a); });
+      hook("attachShader", function(f,a) { const list=attached.get(a[0])||[];list.push(a[1]);attached.set(a[0],list);return f.apply(this,a); });
+      hook("compileShader", function(f,a) { const r=f.apply(this,a),log=this.getShaderInfoLog(a[0]);
+        if(log)state.logs.push(log);if(!this.getShaderParameter(a[0],this.COMPILE_STATUS))state.errors.push("compile: "+log);return r; });
+      hook("linkProgram", function(f,a) { const r=f.apply(this,a),log=this.getProgramInfoLog(a[0]);
+        if(log)state.logs.push(log);if(!this.getProgramParameter(a[0],this.LINK_STATUS))state.errors.push("link: "+log);return r; });
+      hook("useProgram", function(f,a) { current=a[0];return f.apply(this,a); });
+      for(const name of ["drawArrays","drawElements","drawArraysInstanced","drawElementsInstanced"]) {
+        if(!p[name])continue;
+        hook(name,function(f,a) { const shaders=(attached.get(current)||[]).map(sh=>sources.get(sh)||""),S=window.EvoOceanShaders;
+          if(S&&a[2]>0){if(shaders.some(src=>src.includes(S.SNOW_FLOW_VS)))state.snow++;
+            if(shaders.some(src=>src.includes(S.LINE_VS)))state.lines++;}return f.apply(this,a); });
+      }
+    }
+  }});
+  try {
+    const c=CASES.activeWater;
+    await L.page.goto(benchUrl(c));await ready(L.page,true);
+    const capture=async(config)=>L.page.evaluate(async cd=>{
+      const prep=await EvoOcean.bench.prepare(cd);await EvoOcean.bench.frames(3);
+      const g=window.__waterGPU;g.snow=0;g.lines=0;await EvoOcean.bench.frames(3);
+      return {tick:EvoOcean.state().frame,prep,snow:g.snow,lines:g.lines,errors:g.errors.slice(),logs:g.logs.slice()};
+    },{...c,config});
+    const on=await capture(c.config),off=await capture({...c.config,waveSpeed:0,currentStrength:0});
+    check("water fixture: waves + current after one step",on.tick===1&&on.prep.quality===3,on);
+    check("flow snow actually draws only with active water",on.snow>0&&off.snow===0,{on:on.snow,off:off.snow});
+    check("streaks add real WebGL draw calls",on.lines>off.lines,{on:on.lines,off:off.lines});
+    check("water shaders: no compile/link errors or error info logs",on.errors.length===0&&off.errors.length===0&&
+      !on.logs.concat(off.logs).some(l=>/error/i.test(l)),{on:on.errors,off:off.errors,logs:off.logs});
+    check("water: no console/page/network errors",L.errors.length===0,L.errors);
+    report.parts.water={on,off,errors:L.errors};
+  } finally { await L.ctx.close(); }
+  } finally { release(); }
+}
+
 async function partCorrectness() {
   console.log("== correctness (2,500 fish, paused at tick 0)");
   const c = caseFor(2500);
@@ -1471,7 +1520,7 @@ async function partPerfArms() {
   }
 }
 
-const RUN = { correctness: partCorrectness, slots: partSlots, noperf: partNoPerf, missing: partMissing, faults: partFaults, timer: partTimer, beam: partBeam, iframe: partIframe,
+const RUN = { water: partWater, correctness: partCorrectness, slots: partSlots, noperf: partNoPerf, missing: partMissing, faults: partFaults, timer: partTimer, beam: partBeam, iframe: partIframe,
               gate: partGate, offimage: partOffImage, perf: () => (ARMS ? partPerfArms() : partPerf()) };
 (async () => {
   for (const p of PARTS) {

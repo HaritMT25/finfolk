@@ -91,7 +91,7 @@ function rand(p, seed) {
     p.click('claritysetup'); assert.equal(p.T.openPop, null); assert.equal(p.doc.activeElement.id, 'o_lightEnabled');
     assert.equal(p.el('tab-ocean').getAttribute('aria-selected'), 'true');
     const statuses = p.el('panel-ocean').querySelectorAll('.setup-status').map(e => e.textContent);
-    assert.deepEqual(statuses, ['physics only · not drawn yet', 'physics only · not drawn yet', 'looks only']);
+    assert.deepEqual(statuses, ['sampled flow visible', 'flow visible · surface not drawn yet', 'looks only']);
     assert(p.el('e1add').parentElement.className === 'sub');
     const html = fs.readFileSync(path.join(__dirname, '../web/ocean.html'), 'utf8');
     assert(/#tabs\s*\{[^}]*overflow-x:\s*auto/.test(html), 'phone tab strip still scrolls');

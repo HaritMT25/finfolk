@@ -504,6 +504,8 @@ public:
                 .waveSpeed = ocfg.waveSpeed};
     }
     using Flow = oceantransport::Flow;   // d: + = sinking
+    // Display observers own their copy: even const flow readers may prepare waves.
+    void copyDisplayFlow(oceantransport::FlowState& out) const { out = flowState_; }
     using FoodSteps = oceantransport::FoodSteps;
 
     static constexpr int kWaveTrains = oceantransport::kWaveTrains;

@@ -205,7 +205,7 @@ function makeWorker(opts) {
     ctx.self = ctx;
     ctx.importScripts = function () {
         for (const u of arguments) {
-            if (/ocean_handoff\.js$/.test(u)) vm.runInContext(fs.readFileSync(u, 'utf8'), ctx, { filename: u });
+            if (/ocean_(handoff|water)\.js$/.test(u)) vm.runInContext(fs.readFileSync(u, 'utf8'), ctx, { filename: u });
             else if (/evo_ocean\.js$/.test(u)) ctx.createEvoOcean = create;
             else throw new Error('importScripts: ' + u);
         }
@@ -623,6 +623,7 @@ async function bootPage(query, opts) {
         /* the glue's factory: the wasm the page's locateFile names (wasmFile), every instance's init and live calls logged */
         ctx.createEvoOcean = (o) => wasmFile(page, o && typeof o.locateFile === 'function' ? o.locateFile('evo_ocean.wasm', '') : null)
           .then((file) => create({ locateFile: p => p.endsWith('.wasm') ? file : p })).then((M) => {
+            if (opts.module) opts.module(M);
             if (opts.hasEye) M._oc_has_eye = () => 1;   /* capability-only UI test; no eye simulation */
             const init = M._oc_init, set = M._oc_set_param;
             M._oc_init = function (seed, w, h, d, pop, p) { page.inits.push(HO.cString(M, p)); return init.apply(this, arguments); };
@@ -666,7 +667,7 @@ async function bootPage(query, opts) {
             sh.toWorker.push(msg);
             /* a message that loads the module (start, probe): the scripts from web/, the wasm the page pinned */
             w.send(msg.js === undefined ? msg : Object.assign({}, msg, { js: path.join(WEB, 'evo_ocean.js'), wasm: workerWasm(page, msg.wasm),
-                                                                          handoff: path.join(WEB, 'ocean_handoff.js') }));
+                                                                          handoff: path.join(WEB, 'ocean_handoff.js'), water: msg.water ? path.join(WEB, 'ocean_water.js') : undefined }));
         };
         sh.terminate = () => { sh.terminated++; w.kill(); };
         sh.pause = () => { sh.paused = true; };
@@ -682,7 +683,7 @@ async function bootPage(query, opts) {
         return sh;
     };
     const run = (name, src) => vm.runInContext(src !== undefined ? src : fs.readFileSync(path.join(WEB, name), 'utf8'), ctx, { filename: path.join(WEB, name) });
-    run('ui_common.js'); run('ocean_handoff.js');
+    run('ui_common.js'); run('ocean_handoff.js'); run('ocean_water.js');
     if (opts.perf) run('ocean_perf.js');
     run('ocean_scene_stub.js', opts.nogl ? SCENE_NOGL : opts.scene || SCENE_STUB); run('ocean_config.js');
     run('charts_stub.js', CHARTS_STUB); run('ocean_dash.js'); run('ocean_readouts.js'); run('ocean_inspector.js'); run('ocean_display.js'); run('ocean_layers.js'); run('ocean_tour.js'); run('ocean.js', PAGE_SRC);
@@ -5750,7 +5751,7 @@ const SECTIONS = {
     review3Worker, review3Reads, review3Fence, review3Save,
     review4Fence, review4Reads, review5Bench, review6BenchImport
 };
-module.exports = { bootPage, CFG, HO, stageFile, until, SECTIONS, PAGES };
+module.exports = { bootPage, CFG, HO, stageFile, until, SECTIONS, PAGES, frame, fingerprint, runPage, savedWorld, openWorld, openWorldConfirmed, pageInTurbo };
 if (require.main === module) {
 const unhandled = [];
 process.on('unhandledRejection', (e) => { unhandled.push(e); });

@@ -87,7 +87,7 @@
   var PERF = window.EvoOceanPerf, BENCH = !!PERF && P.get("renderBench") === "1";
   var PROF = PERF ? PERF.forPage(BENCH || P.get("perf") === "1") : { enabled: false, active: false, SPAN: {}, beginFrame: function () {},
     recordStep: function () {}, beginCpu: function () { return 0; }, lap: function () { return 0; }, endCpu: function () {} }, SP = PROF.SPAN;
-  var DT = 0.016;                      /* oc_step's fixed step */
+  var DT = window.EvoOceanHandoff.DT;      /* oc_step's fixed step */
   var SPEEDS = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64];
   var STEP_BUDGET_MS = 11;             /* of a 16.7 ms frame: what stepping may take (Hold 60 fps) */
   var STATS = { pop: 0, frame: 1, births: 2, deaths: 3, reseeds: 4, depthMean: 5, depthSd: 6, hist0: 7 };
@@ -190,7 +190,7 @@
       }
     }
     var js = abs(MOCK ? A.mock : A.ocean), wasm = abs(A.oceanWasm);
-    moduleUrls = { js: js, wasm: wasm, handoff: abs(A.handoff || "ocean_handoff.js") };
+    moduleUrls = { js: js, wasm: wasm, handoff: abs(A.handoff || "ocean_handoff.js"), water: abs(A.water || "ocean_water.js") };
     return Promise.all([MOCK ? null : pinEngine(wasm), loadScript(js)]).then(function (r) {
       pinned = r[0];
       if (pinned) moduleUrls.wasm = pinned.url;
@@ -494,13 +494,13 @@
              fields: fields, extraCfg: Object.assign({}, extraCfg), nextOnly: Object.assign({}, nextOnly), paused: paused, url: location.href,
              dash: readouts.dash() && readouts.dash().save ? readouts.dash().save() : null, sampleBucket: readouts.sampleBucket, rates: readouts.rates.q.slice(),
              usedTurbo: usedTurbo, turboReturn: inspector.turboReturn, stepOnce: stepOnce, summary: readouts.summary, changedLive: Object.assign({}, changedLive),
-             historyUnknown: historyUnknown, consoleSet: Object.assign({}, consoleSet) };
+             historyUnknown: historyUnknown, consoleSet: Object.assign({}, consoleSet), waterOverlay: Object.assign({}, waterOverlay) };
   }
   /* the page's side of a run put back (its memory is in the module again) */
   function pageBack(u) {
     runTitle = u.runTitle; runCard = u.runCard; runRecipe = u.runRecipe;
     initArgs = u.initArgs; runCfg = u.runCfg; worldEpoch = u.epoch; draft = u.draft; draftGen = u.draftGen;
-    changedLive = Object.assign({}, u.changedLive); historyUnknown = !!u.historyUnknown; consoleSet = Object.assign({}, u.consoleSet);
+    changedLive = Object.assign({}, u.changedLive); historyUnknown = !!u.historyUnknown; consoleSet = Object.assign({}, u.consoleSet); waterOverlay = Object.assign({}, u.waterOverlay);
     inspector.resetSelection();
     afterNewWorld(true);   /* this world read again: no new epoch (the charts: below) */
     if (u.dash && readouts.dash() && readouts.dash().restore) readouts.dash().restore(u.dash);
@@ -650,6 +650,8 @@
   }
   /* a new world (oc_init or oc_reset; a saved world opened), or one handed back by Turbo */
   function afterNewWorld(fromTurbo) {
+    if (waterReader) waterReader.reset();
+    if (!fromTurbo) waterOverlay = {};
     if (!fromTurbo) worldEpoch = ++epochHigh;   /* (the invariant above) */
     var w0 = W, h0 = H, d0 = D, g0 = WALLS;
     readWorld();
@@ -918,6 +920,7 @@
   function liveApplied(key, v, quiet, seq) {
     if (v !== historyVal(key)) changedLive[key] = true;   /* (the run's history: changedKeys) */
     delete consoleSet[key];   /* (runCfg has it now) */
+    if (WATER_KEYS[key]) { delete waterOverlay[key]; if (waterReader) waterReader.reset(); }
     if (v === KEYS[key][0]) delete runCfg[key]; else runCfg[key] = v;
     /* the light the picture is drawn in: this module's, or while Turbo owns
      * the world, what the worker acknowledged (this page's copy is the world
@@ -1030,7 +1033,8 @@
         if (g[0] === "Currents" || g[0] === "Waves" || g[0] === "Underwater light") {
           var pill = document.createElement("span");
           pill.className = "setup-status";
-          pill.textContent = g[0] === "Underwater light" ? "looks only" : "physics only · not drawn yet";
+          pill.textContent = g[0] === "Underwater light" ? "looks only" :
+            g[0] === "Currents" ? "sampled flow visible" : "flow visible · surface not drawn yet";
           h.appendChild(pill);
         }
         panel.appendChild(h);
@@ -1952,7 +1956,7 @@
       img.data = null;
       try {
         w.postMessage({ cmd: "probe", id: 1, js: moduleUrls.js, wasm: moduleUrls.wasm, handoff: moduleUrls.handoff,
-                        data: data, bytes: img.bytes, expect: HO.worldExpect(header) }, [data.buffer]);
+                        water: moduleUrls.water, data: data, bytes: img.bytes, expect: HO.worldExpect(header) }, [data.buffer]);
       } catch (err) { finish({ ok: false, why: "its test run could not start (" + (err && err.message || err) + ")" }); }
     });
   }
@@ -2019,6 +2023,7 @@
       errEl.textContent = "Trying " + (name || "the saved world") + " in a test run…"; errEl.className = "";
       return probeWorld(img, header, req.stale).then(function (rep) {
         if (!rep.ok) throw new Error("That saved world failed its test run (" + rep.why + "), so it was not opened. Nothing changed.");
+        if (rep.warn) console.warn("evo_boids: " + (name || "the saved world") + ": " + rep.warn);   /* (display only: it opens) */
         img.at = rep.at;
         return img;
       });
@@ -2195,8 +2200,18 @@
   }
 
   /* ---------------- per-frame data ---------------- */
-  /* Called right after oc_sync: views over this sync's buffers only. */
+  // Console/automation edits affect only the display's config. runCfg remains the saved/restart setup.
+  var waterOverlay = {};
+  var WATER_KEYS = { waveSpeed: 1, waveBand: 1, waveGravity: 1, deepCurrent: 1, currentStrength: 1,
+                     currentMode: 1, currentCore: 1, currentEddies: 1, currentGyreEps: 1, currentDrift: 1, walls: 1 };
+  var waterReader = window.EvoOceanWater ? window.EvoOceanWater.createReader() : null;
+  /* Sample before cutting ANY heap views: the first active request can grow memory. Only for a frame the scene
+   * draws: not during Turbo, nor while a dashboard covers the scene (frame() skips scene.render then; the
+   * particles' history resumes or reseeds when it is drawn again), so neither the module's grid nor the page
+   * samples water nobody sees. */
+  function dashCovers() { return !!(readouts && readouts.dash() && readouts.dash().isOpen()); }
   function snapshot() {
+    var water = waterReader && turboState === "live" && !dashCovers() ? waterReader.read(M, Object.assign({}, runCfg, waterOverlay), worldEpoch, W, H, D) : null;
     var buf = heap();
     var n = M._oc_creature_count(), fc = M._oc_food_count(), pc = M._oc_predator_count();
     return {
@@ -2214,6 +2229,7 @@
       vz: HAS_VZ ? new Float32Array(buf, M._oc_creature_vz(), n) : null,
       app: appearanceView(buf, n),
       bodyPlan: bodyView(buf, n),   /* the M2a body-plan diagnostics (s.body is the size / elongation pairs) */
+      water: water,
       curActive: false, curGrid: null, curCols: 0, curRows: 0
     };
   }
@@ -2840,7 +2856,7 @@
     s.selIdx = idx;
     lastS = s;
     PROF.lap(SP.controller, pt);
-    if (!(readouts.dash() && readouts.dash().isOpen())) scene.render(s, { animT: animT, dtSim: steps * DT, selIdx: idx });
+    if (!dashCovers()) scene.render(s, { animT: animT, dtSim: steps * DT, selIdx: idx });   /* (snapshot's water: the same rule) */
     pt = PROF.beginCpu();
     s = inspector.updateCard(s);
     pt = PROF.lap(SP.card, pt);
@@ -3307,6 +3323,7 @@
             var now = KEYS[key] ? valOf(key, wholeKey(key) ? Math.trunc(+v) : +v) : +v;
             if (was === undefined || now !== was) changedLive[key] = true;
             consoleSet[key] = now;
+            if (WATER_KEYS[key]) { waterOverlay[key] = now; if (waterReader) waterReader.reset(); }
             display.updateModeline();
           }
           readLight();

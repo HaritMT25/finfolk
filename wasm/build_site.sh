@@ -44,7 +44,7 @@ SRC=(web/evo_boids.js web/evo_boids.wasm web/evo_boids_mt.js web/evo_boids_mt.wa
      web/ocean_config.js web/ocean_dash.js web/ocean_worker.js web/ocean_appearance.js
      web/ocean_readouts.js web/ocean_inspector.js web/ocean_display.js web/ocean_layers.js web/ocean_tour.js
      web/ocean_appearance_slots.js web/ocean_handoff.js web/ocean_perf.js web/ocean_shaders.js
-     web/ocean_pose.js web/ocean_materials.js web/ocean_scene_parity.js
+     web/ocean_pose.js web/ocean_water.js web/ocean_materials.js web/ocean_scene_parity.js
      web/ocean_bodyplan.html web/ocean_bodyplan.js tests/fixtures/ocean_body_fixture.json
      web/ui_common.js web/ui_common.css)
 for f in "${SRC[@]}"; do
@@ -87,6 +87,7 @@ OCWORKER=$(publish web/ocean_worker.js); OCAPP=$(publish web/ocean_appearance.js
 OCHANDOFF=$(publish web/ocean_handoff.js)
 OCPERF=$(publish web/ocean_perf.js);  OCSLOTS=$(publish web/ocean_appearance_slots.js)
 OCSHADERS=$(publish web/ocean_shaders.js); OCPOSE=$(publish web/ocean_pose.js)
+OCWATER=$(publish web/ocean_water.js)
 OCPARITY=$(publish web/ocean_scene_parity.js); OCMATS=$(publish web/ocean_materials.js)
 # the body plan's fixture viewer (and its fixture: the native law's digests)
 OCBP=$(publish web/ocean_bodyplan.js); OCBPFIX=$(publish tests/fixtures/ocean_body_fixture.json)
@@ -136,7 +137,7 @@ import re, sys
 src = open("web/ocean.html").read()
 assets = '''window.EVO_ASSETS = {
       ocean: "$OC", oceanWasm: "$OC_WASM",
-      worker: "$OCWORKER", handoff: "$OCHANDOFF",
+      worker: "$OCWORKER", handoff: "$OCHANDOFF", water: "$OCWATER",
       mock: "ocean_mock.js",
       three: "$THREE",
       bodyplan: "bodyplan.html"
@@ -165,8 +166,9 @@ out, n21 = re.subn(r'<script src="ocean_inspector\.js"></script>', '<script src=
 out, n22 = re.subn(r'<script src="ocean_readouts\.js"></script>', '<script src="$OCREADOUTS"></script>', out, count=1)
 out, n23 = re.subn(r'<script src="ocean_display\.js"></script>', '<script src="$OCDISPLAY"></script>', out, count=1)
 out, n24 = re.subn(r'<script src="ocean_layers\.js"></script>', '<script src="$OCLAYERS"></script>', out, count=1)
-counts = (n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20, n21, n22, n23, n24)
-assert counts == (1,) * 24, ("ocean.html changed shape", counts)
+out, n25 = re.subn(r'<script src="ocean_water\.js"></script>', '<script src="$OCWATER"></script>', out, count=1)
+counts = (n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, n12, n13, n14, n15, n16, n17, n18, n19, n20, n21, n22, n23, n24, n25)
+assert counts == (1,) * 25, ("ocean.html changed shape", counts)
 open(sys.argv[1], "w").write(out)
 PY
 cp "$OUT/index.html" "$OUT/ocean.html"
