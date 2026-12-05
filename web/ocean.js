@@ -2021,6 +2021,7 @@
       errEl.textContent = "Trying " + (name || "the saved world") + " in a test run…"; errEl.className = "";
       return probeWorld(img, header, req.stale).then(function (rep) {
         if (!rep.ok) throw new Error("That saved world failed its test run (" + rep.why + "), so it was not opened. Nothing changed.");
+        if (rep.warn) console.warn("evo_boids: " + (name || "the saved world") + ": " + rep.warn);   /* (display only: it opens) */
         img.at = rep.at;
         return img;
       });
@@ -2198,9 +2199,13 @@
 
   /* ---------------- per-frame data ---------------- */
   var waterReader = window.EvoOceanWater ? window.EvoOceanWater.createReader() : null;
-  /* Sample before cutting ANY heap views: the first active request can grow memory. */
+  /* Sample before cutting ANY heap views: the first active request can grow memory. Only for a frame the scene
+   * draws: not during Turbo, nor while a dashboard covers the scene (frame() skips scene.render then; the
+   * particles' history resumes or reseeds when it is drawn again), so neither the module's grid nor the page
+   * samples water nobody sees. */
+  function dashCovers() { return !!(readouts && readouts.dash() && readouts.dash().isOpen()); }
   function snapshot() {
-    var water = waterReader && turboState === "live" ? waterReader.read(M, runCfg, worldEpoch, W, H, D) : null;
+    var water = waterReader && turboState === "live" && !dashCovers() ? waterReader.read(M, runCfg, worldEpoch, W, H, D) : null;
     var buf = heap();
     var n = M._oc_creature_count(), fc = M._oc_food_count(), pc = M._oc_predator_count();
     return {
@@ -2845,7 +2850,7 @@
     s.selIdx = idx;
     lastS = s;
     PROF.lap(SP.controller, pt);
-    if (!(readouts.dash() && readouts.dash().isOpen())) scene.render(s, { animT: animT, dtSim: steps * DT, selIdx: idx });
+    if (!dashCovers()) scene.render(s, { animT: animT, dtSim: steps * DT, selIdx: idx });   /* (snapshot's water: the same rule) */
     pt = PROF.beginCpu();
     s = inspector.updateCard(s);
     pt = PROF.lap(SP.card, pt);

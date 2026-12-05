@@ -172,13 +172,16 @@ interface OceanModule {
 interface OceanWaterView {
   abi: number; flags: number; cols: number; rows: number; layers: number; frame: number;
   generation: number; width: number; height: number; depth: number;
+  /** 0: the whole tank is drawn; > 0: the distance from the glass not drawn (a glass band the grid cannot resolve) */
+  inset: number;
   depths: Float32Array; velocity: Float32Array;
 }
 interface EvoOceanWaterApi {
   createReader(): { read(m: OceanModule, cfg: Record<string, any>, epoch: number, width: number, height: number, depth: number): OceanWaterView | null; reset(): void };
   sample(w: OceanWaterView, x: number, y: number, depth: number, out: number[]): void;
-  /** the page's grid request [cols, rows] for a config, tank and the module's layer count, or null when the budget cannot resolve its waves */
-  gridFor(cfg: Record<string, any>, width: number, height: number, layers: number): [number, number] | null;
+  /** the page's grid request [cols, rows, inset] for a config, tank and the module's layer count, or null when the budget cannot
+   * resolve its waves, eddies or gyre (inset > 0: a glass band it cannot resolve, not drawn) */
+  gridFor(cfg: Record<string, any>, width: number, height: number, layers: number): [number, number, number] | null;
   createParticles(count: number, random: () => number, inset?: number): { xyz: Float32Array; update(w: OceanWaterView, epoch: number, dt: number, walls: boolean, settling: number, reduced: boolean, n?: number): void; reset(): void };
 }
 declare var EvoOceanWater: EvoOceanWaterApi | null | undefined;

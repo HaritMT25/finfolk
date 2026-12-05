@@ -106,13 +106,55 @@ new Float64Array(huge.m.wasmMemory.buffer,8,15)[1]=3;
 new Float32Array(huge.m.wasmMemory.buffer,256,15).set(KNOTS);huge.m._oc_water_layers=()=>15;
 huge.m._oc_water_sync=(cols,rows)=>{requested=[cols,rows];huge.m._oc_water_cols=()=>cols;huge.m._oc_water_rows=()=>rows;
  huge.m._oc_water_float_count=()=>cols*rows*15*3;return 1;};
-assert(api.createReader().read(huge.m,cfg,1,100000,100000,240));
+// (with its eddies, 150 wide, nothing: no grid in the budget resolves them there; the waves alone are drawn)
+assert.equal(api.createReader().read(huge.m,cfg,1,100000,100000,240),null,'the largest tank cannot resolve its eddies: nothing drawn');
+assert(api.createReader().read(huge.m,{waveSpeed:6},1,100000,100000,240));
 assert(requested[0]*requested[1]*15<=24576,'largest page grid obeys total sample budget');
 assert(requested[0]>=53&&requested[1]>=29,'the largest tank keeps the waves resolved (8 samples per shortest wave)');
-// The grid choice: waves resolved in every tank (small ones included), eddy spacing otherwise, the budget always.
+// The grid choice: waves resolved in every tank (small ones included); the eddies resolved (2 samples a core) or
+// nothing drawn; the budget always.
+const spacing=(g,W,H)=>Math.max(W/(g[0]-1),H/(g[1]-1));
 for (const [W,H] of [[100,100],[101,137],[1920,1080],[3840,2160],[100000,100],[100,100000],[100000,100000]]) {
- const g=api.gridFor({waveSpeed:6},W,H,15);assert(g[0]>=53&&g[1]>=29&&g[0]*g[1]*15<=24576,'waves resolved '+W+'x'+H+': '+g);
- const e=api.gridFor({currentStrength:5},W,H,15);assert(e[0]>=2&&e[1]>=2&&e[0]*e[1]*15<=24576,'current only '+W+'x'+H+': '+e);
+ const g=api.gridFor({waveSpeed:6},W,H,15);assert(g[0]>=53&&g[1]>=29&&g[0]*g[1]*15<=24576&&g[2]===0,'waves resolved '+W+'x'+H+': '+g);
+ const e=api.gridFor({currentStrength:5},W,H,15);
+ assert(e===null?W*H>=100000*100:e[0]>=2&&e[1]>=2&&e[0]*e[1]*15<=24576&&spacing(e,W,H)<=75&&e[2]===0,'current only '+W+'x'+H+': '+e);
 }
-assert.deepEqual(Array.from(api.gridFor({currentStrength:5},1920,1080,15)),[33,19],'current only: the 60-unit eddy spacing');
+assert.deepEqual(Array.from(api.gridFor({currentStrength:5},1920,1080,15)),[33,19,0],'current only: the 60-unit eddy spacing');
+assert.deepEqual(Array.from(api.gridFor({currentStrength:5,waveSpeed:6},1920,1080,15)),[53,29,0],'the waves\' grid, the eddies resolved in it');
+// Round 3: the current's scales. A small core or a huge tank: nothing (never a grid two cores apart or worse).
+assert.equal(api.gridFor({currentStrength:5,currentCore:30},1920,1080,15),null,'core 30 in 1920 x 1080');
+assert.equal(api.gridFor({currentStrength:5},20000,20000,15),null,'20000 x 20000');
+{const g=api.gridFor({currentStrength:5,currentCore:90},1920,1080,15);assert(g&&spacing(g,1920,1080)<=45&&g[2]===0,'core 90: '+g);}
+{const g=api.gridFor({currentStrength:5},3840,2160,15);assert.deepEqual(Array.from(g),[53,30,0],'3840 x 2160: the same spacing both ways');}
+// The gyre: its own waves (8 a wave; eps 1: W/3 across).
+{const g=api.gridFor({currentStrength:5,currentMode:1,currentGyreEps:1},100,100,15);assert(g[0]>=25&&g[1]>=5&&g[2]===0,'gyre: '+g);}
+assert.deepEqual(Array.from(api.gridFor({currentStrength:5,currentMode:1,currentEddies:0},100,100,15)),[13,5,0],'gyre eps 0.25 (the default): 13 x 5, not the 3 x 3 of 60 units');
+// The glass band (b = min(core, W/4, H/4)): a small tank resolves it with a denser grid;
+// unresolved bands draw the inside only (b plus a cell), under the measured policy in ocean_water.js.
+{const g=api.gridFor({currentStrength:5,walls:true},100,100,15),open=api.gridFor({currentStrength:5},100,100,15);
+ assert(g&&open&&spacing(g,100,100)<spacing(open,100,100)&&g[0]*g[1]*15<=24576&&g[2]===0,'walls 100 x 100 (the review\'s 3 x 3): '+g);}
+for (const [cfg,W,H] of [[{currentStrength:5,walls:true,waveSpeed:6},1920,1080],[{currentStrength:5,walls:true,waveSpeed:6,deepCurrent:true},3840,2160],[{currentStrength:5,walls:true},1000,1000]]) {
+ const g=api.gridFor(cfg,W,H,15),b=Math.min(150,W/4,H/4);
+ assert(g&&g[0]*g[1]*15<=24576&&g[2]>b&&Math.abs(g[2]-(b+spacing(g,W,H)))<1e-9,'unresolved band '+W+'x'+H+': inset '+g);
+}
+assert.deepEqual(Array.from(api.gridFor({currentStrength:5,walls:true,currentEddies:0},1920,1080,15)),[33,19,0],'eddies mode without eddies: no current, no band');
+assert(api.gridFor({currentStrength:5,walls:true,currentMode:1},1920,1080,15)[2]>0,'the gyre has the band too');
+// The particles never enter a view's inset, and a new inset seeds them again inside it.
+{let r=1;const rnd=()=>(r=(r*16807)%2147483647)/2147483647,pt=api.createParticles(200,rnd),fw=field(()=>[40,-30,0]);
+ fw.inset=20;pt.update(fw,1,0,true,0,false);
+ for(let n=0;n<30;n++){fw.frame++;pt.update(fw,1,.1,true,0,false);for(let i=0;i<pt.xyz.length;i+=3)assert(pt.xyz[i]>=20&&pt.xyz[i]<=80&&pt.xyz[i+1]>=20&&pt.xyz[i+1]<=80,'inside the inset');}
+ fw.inset=30;fw.frame++;pt.update(fw,1,.016,true,0,false);for(let i=0;i<pt.xyz.length;i+=3)assert(pt.xyz[i]>=30&&pt.xyz[i]<=70,'a new inset reseeds');
+ const own=api.createParticles(50,rnd,15);fw.inset=0;own.update(fw,2,0,true,0,false);assert(Array.from(own.xyz).every((q,i)=>i%3===2||q>=15&&q<=85),'the particles\' own inset without a view\'s');}
+// W3-2 (the review of 03fcbbe, P2-3): the cached view follows the engine's grid, not the page's cfg. A console
+// oc_set_param can clear the module's sampler (its vectors freed) with the page's cfg unchanged: the next read,
+// even after the heap grew, never rebinds the old pointers; with the engine's water off it draws nothing.
+{const mk=moduleMock();let rd=api.createReader(),view=rd.read(mk.m,cfg,1,1920,1080,240);assert(view);const n0=mk.calls();
+ Object.assign(mk.m,{_oc_water_flags:()=>0,_oc_water_velocity:()=>0,_oc_water_depths:()=>0,_oc_water_float_count:()=>0,_oc_water_cols:()=>0,_oc_water_rows:()=>0});
+ mk.m.wasmMemory.grow(1);
+ assert.equal(rd.read(mk.m,cfg,1,1920,1080,240),null,'a cleared sampler: no view over its freed vectors');assert.equal(mk.calls(),n0+1,'sampled again (the engine: no water)');
+ assert.equal(rd.read(mk.m,cfg,1,1920,1080,240),null,'and nothing after');assert.equal(mk.calls(),n0+1,'once');
+ // the grid moved under the page (someone else synced another size): sampled again, the new grid's pointers
+ const mk2=moduleMock();rd=api.createReader();view=rd.read(mk2.m,cfg,1,1920,1080,240);const n1=mk2.calls();
+ mk2.m._oc_water_velocity=()=>1024;mk2.m.wasmMemory.grow(1);
+ const again=rd.read(mk2.m,cfg,1,1920,1080,240);assert.equal(mk2.calls(),n1+1,'a moved grid is sampled again');assert(again&&again!==view);}
 console.log('PASS water interpolation, endpoint topology, XYZ sign, midpoint displacement, settling, pause/reduced motion, epoch/gap/return, bounded storage and heap growth validation');

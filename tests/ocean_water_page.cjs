@@ -20,7 +20,7 @@ const HO=require('../web/ocean_handoff.js');
   runPage(p,1);
   let s=p.T.lastS;assert(s.water && s.water.flags===3,'actual page water provider');
   assert.equal(s.water.layers,p.M._oc_water_layers(),'the page reads the module layer count');assert.equal(s.water.layers,15);
-  assert.deepEqual([s.water.cols,s.water.rows],Array.from(p.ctx.EvoOceanWater.gridFor(p.T.runCfg,p.T.W,p.T.H,15)));assert.equal(s.water.cols,53);assert.equal(s.water.rows,29);
+  assert.deepEqual([s.water.cols,s.water.rows,s.water.inset],Array.from(p.ctx.EvoOceanWater.gridFor(p.T.runCfg,p.T.W,p.T.H,15)));assert.equal(s.water.inset,0);assert.equal(s.water.cols,53);assert.equal(s.water.rows,29);
   let syncs=0;const real=p.M._oc_water_sync;p.M._oc_water_sync=(...a)=>{syncs++;return real(...a);};
   const before=s.water.velocity.slice();p.raf(performance.now());p.raf(performance.now());assert.equal(syncs,0,'same frame cached through real snapshots');
   runPage(p,1);s=p.T.lastS;assert.equal(syncs,1,'new rendered state samples once');
@@ -74,6 +74,35 @@ const HO=require('../web/ocean_handoff.js');
   p.click('turboexit');await until(()=>p.T.turboState==='live','Turbo return');
   p.raf(performance.now());s=p.T.lastS;assert(s.water);assert.equal(s.water.frame,s.stats[1]);
   assert.equal(p.uncaught.length,0);
+  // W3-2 (the review of 03fcbbe, P2-3): waves only, paused; the console's evo.set('waveSpeed', 0) clears the module's
+  // sampler (oc_set_param: its vectors freed) and leaves the page's runCfg as it was; an allocating export grows
+  // the heap; the next snapshot must not rebind a view over the freed grid: no water at all (the engine has none).
+  {
+    const q=await bootPage('?seed=7&pop=12&guide=0&intro=0&cfg='+encodeURIComponent(JSON.stringify({waveSpeed:6})));
+    runPage(q,1);const v=q.T.lastS.water;assert(v&&v.flags===2,'waves drawn');const old=[v.depths.byteOffset,v.velocity.byteOffset];
+    assert.equal(q.ctx.EvoOcean.set('waveSpeed',0),true,'console evo.set');assert.equal(q.T.runCfg.waveSpeed,6,'runCfg unchanged');
+    assert.equal(q.M._oc_water_velocity(),0,'the module freed the grid');
+    const heapA=HO.buffer(q.M);q.M._oc_summary();const grew=HO.buffer(q.M)!==heapA;if(!grew)q.M.wasmMemory.grow(1);
+    q.raf(performance.now());const w=q.T.lastS.water;
+    assert.equal(w,null,'no view over the freed grid'+(w?` (rebound at ${[w.depths.byteOffset,w.velocity.byteOffset]}, the old ${old})`:''));
+    q.raf(performance.now());assert.equal(q.T.lastS.water,null,'nor on the next frame');assert.equal(q.uncaught.length,0);
+    console.log(`  evo.set('waveSpeed', 0) paused, then ${grew?'oc_summary grew the heap':'grow(1) after oc_summary'}: no water view, no old pointer`);
+  }
+  // W3-3 (P2-2): with a dashboard over the scene (frame() skips scene.render) the page neither reads nor samples
+  // the water: zero oc_water_sync calls on new frames; closed, the next frame samples once and draws again.
+  {
+    const q=await bootPage('?seed=7&pop=12&guide=0&intro=0&cfg='+cfg);
+    runPage(q,1);assert(q.T.lastS.water,'drawn');
+    let n=0;const real=q.M._oc_water_sync;q.M._oc_water_sync=(...a)=>{n++;return real(...a);};
+    q.ctx.EvoOceanDash.open();assert(q.ctx.EvoOceanDash.isOpen(),'the dashboard is open');
+    for(let i=0;i<5;i++)runPage(q,1);
+    const covered=n;assert.equal(q.T.lastS.water,null,'no water read under the dashboard');
+    q.ctx.EvoOceanDash.close();runPage(q,1);
+    assert(q.T.lastS.water&&q.T.lastS.water.frame===q.T.lastS.stats[1],'drawn again when the dashboard closes');
+    assert.equal(covered,0,`oc_water_sync calls under the dashboard over 5 new frames: ${covered}`);assert.equal(n,1,'one after it closes');
+    assert.equal(q.uncaught.length,0);
+    console.log(`  dashboard open, 5 new frames: ${covered} oc_water_sync calls; closed: ${n - covered}`);
+  }
   console.log('PASS real page: C4 zero calls; sampled grid; frame cache; heap growth; fish/food XYZ exact; live edits; same-size load and Turbo lifecycle');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{
  for(const p of PAGES)for(const w of p.workers.concat(p.probes))if(!w.terminated)w.terminate();

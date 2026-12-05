@@ -892,15 +892,17 @@
     if (typeof M._oc_summary === "function") f64(M, M._oc_summary(), M._oc_summary_len());
     if (typeof M._oc_families === "function") { var k = M._oc_families(8); f64(M, M._oc_families_data(), 2 * k); }
     if (a.fish && typeof M._oc_inspect === "function" && M._oc_inspect(0)) f64(M, M._oc_inspect_info(), M._oc_inspect_len());
-    if (expect.waterActive !== false && typeof M._oc_water_sync === "function" && M._oc_water_sync(2, 2) !== 1)
-      return { ok: false, why: "water sampler refused the opened world" };
+    /* The page's water display samples the world too (oc_water_sync): tried here for its traps (a trap stops the
+     * module, the page's as well). A refusal is not one: the sampler only reads a copy of the flow (water_sampler.hpp
+     * Sampler::sync, copyDisplayFlow) and the page's reader then draws no water. So it opens, with a warning (warn). */
+    var water = expect.waterActive !== false && typeof M._oc_water_sync === "function", warn = "";
+    if (water && M._oc_water_sync(2, 2) !== 1) warn = "the water sampler refused the opened world: its water is not drawn";
     M._oc_step(1);
-    if (expect.waterActive !== false && typeof M._oc_water_sync === "function" && M._oc_water_sync(2, 2) !== 1)
-      return { ok: false, why: "water sampler refused after one step" };
+    if (water && M._oc_water_sync(2, 2) !== 1 && !warn) warn = "the water sampler refused it after one step: its water is not drawn";
     var b = worldNow(M);
     if (b.frame !== a.frame + 1) return { ok: false, why: "one step took it from frame " + a.frame + " to " + b.frame };
     if (b.w !== a.w || b.h !== a.h || b.d !== a.d) return { ok: false, why: "one step changed its tank" };
-    return { ok: true, at: a };
+    return warn ? { ok: true, at: a, warn: warn } : { ok: true, at: a };
   }
 
   var api = { PAGE: PAGE, buffer: buffer, growTo: growTo, take: take, cString: cString,

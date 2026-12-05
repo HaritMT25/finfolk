@@ -18,23 +18,72 @@
   // drew its waves the wrong way). 53 x 29 = 1537 nodes, inside the per-layer 1638 at 15 layers; walls off
   // would need fewer (49 x 25), the walls' count is used for both.
   var PER_WAVE = 8, WAVE_COLS = Math.ceil(6.5 * PER_WAVE) + 1, WAVE_ROWS = Math.ceil(3.5 * PER_WAVE) + 1;
-  /** The page's grid for a module of `layers` depth knots: the current's 60-unit spacing (its eddies), at least
-   * the waves' resolution when they run, then shrunk to the budget, never below the waves'. If the budget could
-   * not hold the waves' resolution (it can at 15 layers: 1537 <= 1638; more than 15 could not) the water is not
-   * drawn at all rather than drawn aliased: null.
+  // The current (src/core/current.hpp, src/ocean/ocean_transport.hpp wallCurrent) has three scales of its own:
+  // - Eddies (currentMode 0): Gaussian vortices of radius c = max(currentCore, 1), peak speed at r = c. PER_CORE 2:
+  //   bilinear interpolation of one vortex at spacing c/2 loses at most 9.7% of its peak speed, wherever it sits in a
+  //   cell (c/2.5: 6.3%; c/1.5: 17%; c/1: 35%, where a node can fall on either side of the eye and turn the flow).
+  // - The gyre (currentMode 1): sin(pi f(x)) across, f' <= 1 + 2|eps| (current.hpp gyreVel), so its shortest wave is
+  //   W/(1 + 2|eps|) across and 2H along: PER_WAVE samples per wave, as for the waves.
+  // - Glass walls taper the current over b = min(c, W/4, H/4) (ocean_transport.hpp wallBc, the gyre's too); the taper
+  //   adds psi.grad(chi), a bump across b whose slope has a corner at b. Spacing b/9 bounds its error by 10% of
+  //   the bump's peak; b/4 can lose 20%. PER_BAND 6 is a measured display policy, not that analytic guarantee:
+  //   the shipped wall recipes (both page orientations, 61 frames over 3000 steps, 3 seeds; fix3b/REPORT.md)
+  //   draw the same 8 of 25 bands at 5 and 6. At 6 the worst displayed error is 7.53% of the case's peak
+  //   (5: 8.76%), with no frames over 8%, leaving margin for intermediate Surprise recipes. PER_BAND 4
+  //   fails TOL 12%: Standard 12.97%, Currents 12.49%, Surprise 16.35%. Standard and Big tank stay inset.
+  // (The eddy / wave bounds above: worst over where the feature sits in a cell, computed numerically.)
+  // When the budget cannot hold a scale the water degrades as the waves do: eddies or a gyre it cannot resolve
+  // draw nothing (null); a glass band it cannot resolve while the rest is resolved draws the inside only:
+  // the view's inset (b plus one cell), which the particles never enter (createParticles). Both Big tank
+  // (53 x 30, b/2) and Standard with E1 water (53 x 30, b/4) still hide their glass bands.
+  var PER_CORE = 2, PER_BAND = 6, SPACING = 60;
+  /** a cfg value at the engine's default when the page's cfg leaves it out (runCfg holds the keys that differ)
+   * @param {any} v @param {number} d */
+  function num(v, d) { return v === undefined || v === null ? d : +v; }
+  /** The current's scales for the grid (the current's keys and walls are restart-only, so the page's cfg is the
+   * engine's): core, the spacing the eddies need (Infinity without eddies); band, the glass taper's width (0
+   * without walls); cols / rows, the gyre's least counts.
+   * @param {Record<string, any>} cfg @param {number} width @param {number} height */
+  function currentScales(cfg, width, height) {
+    var s = { core: Infinity, band: 0, cols: 2, rows: 2 };
+    if (!(num(cfg.currentStrength, 0) > 0)) return s;
+    var core = Math.max(num(cfg.currentCore, 150), 1);
+    if (num(cfg.currentMode, 0) === 1) {
+      s.cols = Math.ceil(PER_WAVE * (1 + 2 * Math.abs(num(cfg.currentGyreEps, 0.25)))) + 1;
+      s.rows = PER_WAVE / 2 + 1;
+    } else if (num(cfg.currentEddies, 5) > 0) s.core = core / PER_CORE;
+    else return s;   // eddies mode without eddies: no current at all, nor a band
+    if (num(cfg.walls, 0)) s.band = Math.min(core, width / 4, height / 4);
+    return s;
+  }
+  /** The page's grid for a module of `layers` depth knots: [cols, rows, inset]. The spacing is the finest the
+   * current's scales ask for (never coarser than 60 units), with the waves' least counts; past the budget, the
+   * finest grid the budget holds (the same spacing along both axes as far as it can: a round eddy). Then what that
+   * grid resolves decides: the eddies or the gyre unresolved, or the waves (the budget could not hold their counts:
+   * it can at 15 layers, 1537 <= 1638; more than 15 could not), draw nothing: null. A glass band unresolved: inset
+   * > 0, the band plus one cell along the glass is not drawn. inset 0: the whole tank.
    * @param {Record<string, any>} cfg @param {number} width @param {number} height @param {number} layers
-   * @returns {[number, number] | null} */
+   * @returns {[number, number, number] | null} */
   function gridFor(cfg, width, height, layers) {
     if (!(Number.isInteger(layers) && layers >= 2)) return null;
-    var perLayer = Math.floor(BUDGET / layers), waves = cfg.waveSpeed > 0;
-    var minCols = waves ? WAVE_COLS : 2, minRows = waves ? WAVE_ROWS : 2;
-    if (minCols * minRows > perLayer) return null;
-    var cols = Math.max(minCols, Math.ceil(width / 60) + 1), rows = Math.max(minRows, Math.ceil(height / 60) + 1);
-    cols = Math.min(MAX_AXIS, cols); rows = Math.min(MAX_AXIS, rows);
-    while (cols * rows > perLayer) {
-      if ((cols >= rows || rows <= minRows) && cols > minCols) cols--; else rows--;
+    var perLayer = Math.floor(BUDGET / layers), waves = cfg.waveSpeed > 0, cur = currentScales(cfg, width, height);
+    var minCols = Math.max(waves ? WAVE_COLS : 2, cur.cols), minRows = Math.max(waves ? WAVE_ROWS : 2, cur.rows);
+    if (minCols > MAX_AXIS || minRows > MAX_AXIS || minCols * minRows > perLayer) return null;
+    var h = Math.min(SPACING, cur.core, cur.band ? cur.band / PER_BAND : Infinity);
+    var cols = Math.max(minCols, Math.ceil(width / h) + 1), rows = Math.max(minRows, Math.ceil(height / h) + 1);
+    if (cols > MAX_AXIS || rows > MAX_AXIS || cols * rows > perLayer) {
+      var best = Infinity;
+      for (var c = minCols; c <= MAX_AXIS && c * minRows <= perLayer; c++) {
+        var r = Math.min(MAX_AXIS, Math.floor(perLayer / c)), e = Math.max(width / (c - 1), height / (r - 1));
+        if (e < best) { best = e; cols = c; rows = r; }
+      }
+      // no more nodes along an axis than that spacing needs
+      cols = Math.max(minCols, Math.min(cols, Math.ceil(width / best - 1e-9) + 1));
+      rows = Math.max(minRows, Math.min(rows, Math.ceil(height / best - 1e-9) + 1));
     }
-    return [cols, rows];
+    var spacing = Math.max(width / (cols - 1), height / (rows - 1));
+    if (spacing > cur.core) return null;
+    return [cols, rows, cur.band && spacing > cur.band / PER_BAND ? cur.band + spacing : 0];
   }
   /** the module's heap, through the page's one helper (EvoOceanHandoff.buffer); null without it */
   function heapOf(m) { var H = root.EvoOceanHandoff; return H ? H.buffer(m) : null; }
@@ -54,7 +103,15 @@
       if (!buf) return null;
       var frame = new Float64Array(buf, m._oc_stats(), m._oc_stats_len())[1];
       var next = [epoch, frame, cfg.currentStrength, cfg.waveSpeed, cfg.waveBand, cfg.waveGravity, cfg.deepCurrent].join("/");
-      if (owner === m && key === next) {
+      // The key is the page's; the grid is the engine's. A console oc_set_param (evo.set) leaves the page's cfg as it
+      // was and can clear the module's sampler (wasm/ocean_wasm.cpp oc_set_param: g_water.clear() frees the vectors
+      // the view was cut from). So the view is kept only while the module still holds the very grid it was cut
+      // from (its flags, size, frame and both pointers, read back through the exports); otherwise it is dropped and
+      // the grid sampled again (an engine with no water: null). A view is never rebound to memory the module freed.
+      if (owner === m && key === next && (!cached ||
+          (m._oc_water_flags() === cached.flags && m._oc_water_cols() === cached.cols && m._oc_water_rows() === cached.rows &&
+           m._oc_water_frame() === cached.frame && m._oc_water_float_count() === floatCount &&
+           m._oc_water_depths() === depthsPtr && m._oc_water_velocity() === velocityPtr))) {
         if (cached && cached.velocity.buffer !== buf) {
           cached = Object.assign({}, cached, {
             depths: new Float32Array(buf, depthsPtr, cached.layers),
@@ -74,7 +131,7 @@
       }
       var grid = gridFor(cfg, width, height, moduleLayers);
       if (!grid) return null;
-      var cols = grid[0], rows = grid[1];
+      var cols = grid[0], rows = grid[1], inset = grid[2];
       if (m._oc_water_sync(cols, rows) !== 1) return null;
       var flags = m._oc_water_flags(), layers = m._oc_water_layers(), count = m._oc_water_float_count();
       if (!Number.isInteger(flags) || flags < 1 || flags > 3 || m._oc_water_cols() !== cols || m._oc_water_rows() !== rows ||
@@ -93,7 +150,7 @@
       }) || !velocity.every(Number.isFinite)) return null;
       depthsPtr = dp; velocityPtr = vp; floatCount = count;
       cached = { abi: ABI, flags: flags, cols: cols, rows: rows, layers: layers, frame: frame,
-                 generation: generation, width: width, height: height, depth: depth, depths: depths, velocity: velocity };
+                 generation: generation, width: width, height: height, depth: depth, inset: inset, depths: depths, velocity: velocity };
       return cached;
     }
     return { read: read, reset: reset };
@@ -117,11 +174,14 @@
     }
   }
   function wrap(v, span) { return ((v % span) + span) % span; }
-  /** Persistent XYZ + midpoint integration; randomness belongs to the renderer. */
+  /** Persistent XYZ + midpoint integration; randomness belongs to the renderer. inset: the particles' own distance
+   * from the sides; a view's inset (gridFor: a glass band its grid cannot resolve) widens it while that view is
+   * drawn, so no particle is drawn, or moved, where the grid is wrong. */
   function createParticles(count, random, inset) {
-    inset = inset || 0;
+    var own = inset || 0;
     var xyz = new Float32Array(count * 3), velocity = [0, 0, 0], mid = [0, 0, 0];
     var epoch = -1, generation = -1, tick = -1, active = false;
+    inset = own;
     function seed(i, w) { xyz[i] = inset + random() * (w.width - 2 * inset); xyz[i + 1] = inset + random() * (w.height - 2 * inset); xyz[i + 2] = (0.02 + random() * 0.96) * w.depth; }
     function reset() { active = false; tick = -1; }
     /** @param {OceanWaterView} w */
@@ -131,8 +191,10 @@
       // Reset on missing history, new/open/Restart/Turbo epoch or generation,
       // rewind, or unseen simulation steps (dashboard gap). A contiguous
       // rendered interval has frame - tick == round(dt / 0.016), even at 64x.
+      var lo = Math.max(own, w.inset || 0);   // (a new inset: every particle again, inside it)
       var restart = !active || epoch !== worldEpoch || generation !== w.generation || w.frame < tick ||
-                    w.frame - tick > Math.max(1, Math.round(dt / 0.016));
+                    w.frame - tick > Math.max(1, Math.round(dt / 0.016)) || lo !== inset;
+      inset = lo;
       if (restart) { for (var i = 0; i < xyz.length; i += 3) seed(i, w); }
       var integrate = !restart && !reduced && w.frame !== tick && Number.isFinite(dt) && dt > 0;
       epoch = worldEpoch; generation = w.generation; tick = w.frame; active = true;

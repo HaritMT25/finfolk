@@ -1,6 +1,6 @@
 // C1–C4: simulation/continuation identity, bounded display storage, cross-build off.
 // Requires the test-only probe built from ocean_water_probe.cpp, plus
-// native node-digest file and main 613c517 module (both required). No canonical checkpoint byte
+// native node-digest file and main ab8d564 module (both required). No canonical checkpoint byte
 // equality is claimed for an active observer: Ocean saves all linear memory.
 'use strict';
 const assert = require('node:assert/strict');
@@ -125,7 +125,7 @@ async function offCross(headFactory,baseFactory) {
     assert.equal(pageFingerprint(a),pageFingerprint(b),'C4: head vs main page exports at '+i);
     if(i<220) {a._oc_step(1);pageCalls(a);b._oc_step(1);pageCalls(b);}
   }
-  console.log('C4 head vs main 613c517: all page exports identical at 221 frames, zero sampler calls');
+  console.log('C4 head vs main ab8d564: all page exports identical at 221 frames, zero sampler calls');
 }
 async function offNodes(native) {
   // Explicit ABI requests use a separate instance from C4's sampler-free page.
@@ -145,7 +145,7 @@ async function offNodes(native) {
 }
 function requireInputs(nativePath, basePath) {
   assert(nativePath, 'native digest file is required (build ocean_water_probe.cpp)');
-  assert(basePath, 'main 613c517 module is required for cross-build C4');
+  assert(basePath, 'main ab8d564 module is required for cross-build C4');
 }
 module.exports={offCross,requireInputs};
 if(require.main===module) (async()=>{
