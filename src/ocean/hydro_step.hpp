@@ -248,7 +248,7 @@ inline bool stepHydroImpl(const Coefficients& c,const Support& support,const Ste
     HydroState s=state; float energy=foodReserves;
     std::conditional_t<RecordReceipt,StepReceipt,detail::StepWork> out;
     // Receipt-on callbacks must not carry a memo frame before contact runs.
-    // tests/ocean_hydro_stack.py compares every callback path with the base.
+    // Measured by hand (tests/ocean_hydro_stack.py vs 18e1006); not a CI gate.
     std::conditional_t<UseMemo,StepMemo,detail::NoStepMemo> memoStorage;
     StepMemo* memo=[&]() -> StepMemo* {
         if constexpr(UseMemo) return &memoStorage;

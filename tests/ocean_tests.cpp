@@ -221,6 +221,11 @@
 // whether it would accept one ocean_parity_driver case (see acceptsCase).
 //
 // Build with -DOCEAN_TESTS_NO_SHIM to leave out the shim-based checks.
+// Test-only hull-bound probe (src/ocean/hydro_contact.hpp), visible to every
+// inclusion in this TU; tests/ocean_hydro_exact_tests.hpp refuses to build without it.
+#ifndef EVO_HYDRO_TEST_HULL_BOUND
+#define EVO_HYDRO_TEST_HULL_BOUND
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
