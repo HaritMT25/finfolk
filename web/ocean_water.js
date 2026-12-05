@@ -83,7 +83,11 @@
     }
     var spacing = Math.max(width / (cols - 1), height / (rows - 1));
     if (spacing > cur.core) return null;
-    return [cols, rows, cur.band && spacing > cur.band / PER_BAND ? cur.band + spacing : 0];
+    var inset = cur.band && spacing > cur.band / PER_BAND ? cur.band + spacing : 0;
+    // Require at least one grid cell of drawable interior on each axis. A thinner sliver has no resolved
+    // interior feature to show; rejecting it also avoids empty/inverted spawn intervals at extreme aspect ratios.
+    if (inset && Math.min(width, height) - 2 * inset < spacing) return null;
+    return [cols, rows, inset];
   }
   /** the module's heap, through the page's one helper (EvoOceanHandoff.buffer); null without it */
   function heapOf(m) { var H = root.EvoOceanHandoff; return H ? H.buffer(m) : null; }
@@ -102,9 +106,9 @@
       var buf = heapOf(m);
       if (!buf) return null;
       var frame = new Float64Array(buf, m._oc_stats(), m._oc_stats_len())[1];
-      var next = [epoch, frame, cfg.currentStrength, cfg.waveSpeed, cfg.waveBand, cfg.waveGravity, cfg.deepCurrent].join("/");
-      // The key is the page's; the grid is the engine's. A console oc_set_param (evo.set) leaves the page's cfg as it
-      // was and can clear the module's sampler (wasm/ocean_wasm.cpp oc_set_param: g_water.clear() frees the vectors
+      var next = [epoch, frame, cfg.currentStrength, cfg.waveSpeed, cfg.waveBand, cfg.waveGravity, cfg.deepCurrent, cfg.currentMode, cfg.currentCore, cfg.currentEddies, cfg.currentGyreEps, cfg.currentDrift, cfg.walls].join("/");
+      // The key includes the page's display-only console overlay; the grid is the engine's. A direct
+      // oc_set_param can also clear the module's sampler (wasm/ocean_wasm.cpp oc_set_param: g_water.clear() frees the vectors
       // the view was cut from). So the view is kept only while the module still holds the very grid it was cut
       // from (its flags, size, frame and both pointers, read back through the exports); otherwise it is dropped and
       // the grid sampled again (an engine with no water: null). A view is never rebound to memory the module freed.
@@ -182,7 +186,10 @@
     var xyz = new Float32Array(count * 3), velocity = [0, 0, 0], mid = [0, 0, 0];
     var epoch = -1, generation = -1, tick = -1, active = false;
     inset = own;
-    function seed(i, w) { xyz[i] = inset + random() * (w.width - 2 * inset); xyz[i + 1] = inset + random() * (w.height - 2 * inset); xyz[i + 2] = (0.02 + random() * 0.96) * w.depth; }
+    // Round bounds inward: Float32 particle storage must not round a boundary spawn into the excluded band.
+    var bitsF = new Float32Array(1), bitsU = new Uint32Array(bitsF.buffer), xmin = 0, xmax = 0, ymin = 0, ymax = 0;
+    function bound(v, lower) { bitsF[0] = v; if (lower ? bitsF[0] < v : bitsF[0] > v) bitsU[0] += lower ? 1 : -1; return bitsF[0]; }
+    function seed(i, w) { xyz[i] = xmin + random() * (xmax - xmin); xyz[i + 1] = ymin + random() * (ymax - ymin); xyz[i + 2] = (0.02 + random() * 0.96) * w.depth; }
     function reset() { active = false; tick = -1; }
     /** @param {OceanWaterView} w */
     /* n: integrate only the first n particles (the drawn ones; default all). A restart seeds all, so
@@ -190,11 +197,12 @@
     function update(w, worldEpoch, dt, walls, settling, reduced, n) {
       // Reset on missing history, new/open/Restart/Turbo epoch or generation,
       // rewind, or unseen simulation steps (dashboard gap). A contiguous
-      // rendered interval has frame - tick == round(dt / 0.016), even at 64x.
+      // rendered interval has frame - tick == round(dt / EvoOceanHandoff.DT), even at 64x.
       var lo = Math.max(own, w.inset || 0);   // (a new inset: every particle again, inside it)
       var restart = !active || epoch !== worldEpoch || generation !== w.generation || w.frame < tick ||
-                    w.frame - tick > Math.max(1, Math.round(dt / 0.016)) || lo !== inset;
+                    w.frame - tick > Math.max(1, Math.round(dt / root.EvoOceanHandoff.DT)) || lo !== inset;
       inset = lo;
+      xmin = ymin = bound(inset, true); xmax = bound(w.width - inset, false); ymax = bound(w.height - inset, false);
       if (restart) { for (var i = 0; i < xyz.length; i += 3) seed(i, w); }
       var integrate = !restart && !reduced && w.frame !== tick && Number.isFinite(dt) && dt > 0;
       epoch = worldEpoch; generation = w.generation; tick = w.frame; active = true;
@@ -212,11 +220,11 @@
         if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nd)) break;
         xyz[i] = nx; xyz[i + 1] = ny; xyz[i + 2] = nd;
         if (nd <= 0 || nd >= w.depth ||
-            (walls && (nx < inset || nx > w.width - inset || ny < inset || ny > w.height - inset))) seed(i, w);
-        else if (!walls) { xyz[i] = inset + wrap(nx - inset, w.width - 2 * inset); xyz[i + 1] = inset + wrap(ny - inset, w.height - 2 * inset); }
+            (walls && (xyz[i] < xmin || xyz[i] > xmax || xyz[i + 1] < ymin || xyz[i + 1] > ymax))) seed(i, w);
+        else if (!walls) { xyz[i] = xmin + wrap(nx - xmin, xmax - xmin); xyz[i + 1] = ymin + wrap(ny - ymin, ymax - ymin); }
       }
     }
     return { xyz: xyz, update: update, reset: reset };
   }
   root.EvoOceanWater = { createReader: createReader, sample: sample, createParticles: createParticles, gridFor: gridFor };
-})(window);
+})(typeof window !== "undefined" ? window : globalThis);

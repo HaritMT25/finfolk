@@ -288,7 +288,7 @@ interface WorldRead {
 /** a module's world, read (worldNow), and what a header says it is (worldExpect) */
 interface WorldNow {
   policy: string; w: number; h: number; d: number; fish: number; food: number; pred: number; walls: boolean; frame: number }
-interface WorldExpect extends WorldNow { picked: boolean; waterActive?: boolean }
+interface WorldExpect extends WorldNow { picked: boolean; waterActive?: boolean; waterCfg?: Record<string, any> }
 /** headerProblem's rules: the sheet's keys and live keys, the size limits, Save setup's version */
 interface HeaderRules {
   keys: Record<string, ConfigKey>;
@@ -298,6 +298,7 @@ interface HeaderRules {
 }
 
 interface EvoOceanHandoffApi {
+  DT: number;
   PAGE: number;
   buffer(M: OceanModule): ArrayBufferLike;
   growTo(M: OceanModule, bytes: number): boolean;
@@ -338,7 +339,7 @@ interface EvoOceanHandoffApi {
   worldExpect(h: WorldHeader): WorldExpect;
   worldMismatch(a: WorldNow, e: WorldExpect): string;
   /** ok, and at: the world before its step; or not, and why */
-  probeWorld(M: OceanModule, data: ArrayBuffer | ArrayBufferView, bytes: number, expect: WorldExpect): { ok: boolean; at?: WorldNow; why?: string };
+  probeWorld(M: OceanModule, data: ArrayBuffer | ArrayBufferView, bytes: number, expect: WorldExpect, waterApi?: EvoOceanWaterApi | null): { ok: boolean; at?: WorldNow; why?: string; warn?: string };
   CANCELLED: string;
 }
 

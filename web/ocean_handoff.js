@@ -862,7 +862,7 @@
   /** @param {WorldHeader} h @returns {WorldExpect} */
   function worldExpect(h) {
     return { w: h.setup.width, h: h.setup.height, d: h.start.depth, frame: h.frame, fish: h.fish, food: h.food, pred: h.predators,
-             walls: h.setup.walls, picked: !!h.picked, waterActive: Number(h.runCfg.currentStrength) > 0 || Number(h.runCfg.waveSpeed) > 0, policy: brainPolicy(h.runCfg) };
+             walls: h.setup.walls, picked: !!h.picked, waterCfg: h.runCfg, waterActive: Number(h.runCfg.currentStrength) > 0 || Number(h.runCfg.waveSpeed) > 0, policy: brainPolicy(h.runCfg) };
   }
   /* "" or how a module's world (worldNow) differs from the one expected */
   /** @param {WorldNow} a @param {WorldExpect} e */
@@ -883,7 +883,7 @@
    * family lines, a fish card), one step, checked again. {ok, at (its
    * worldNow before the step), why}. A trap throws (the caller says so). */
   /** @param {OceanModule} M @param {ArrayBuffer | ArrayBufferView} data @param {number} bytes @param {WorldExpect} expect */
-  function probeWorld(M, data, bytes, expect) {
+  function probeWorld(M, data, bytes, expect, waterApi) {
     take(M, data, "the test module's", bytes);
     var a = worldNow(M), why = worldMismatch(a, expect);
     if (why) return { ok: false, why: why };
@@ -896,16 +896,25 @@
      * module, the page's as well). A refusal is not one: the sampler only reads a copy of the flow (water_sampler.hpp
      * Sampler::sync, copyDisplayFlow) and the page's reader then draws no water. So it opens, with a warning (warn). */
     var water = expect.waterActive !== false && typeof M._oc_water_sync === "function", warn = "";
-    if (water && M._oc_water_sync(2, 2) !== 1) warn = "the water sampler refused the opened world: its water is not drawn";
+    function sampleWater() {
+      if (!water) return;
+      // The 2x2 request learns this module's depth count; then try exactly the page's request/allocation.
+      if (M._oc_water_sync(2, 2) !== 1) { warn = "the water sampler refused the opened world: its water is not drawn"; return; }
+      var layers = M._oc_water_layers();
+      var grid = waterApi && waterApi.gridFor(expect.waterCfg || {}, a.w, a.h, layers);
+      if (grid && M._oc_water_sync(grid[0], grid[1]) !== 1)
+        warn = "the water sampler refused the page's grid: its water is not drawn";
+    }
+    sampleWater();
     M._oc_step(1);
-    if (water && M._oc_water_sync(2, 2) !== 1 && !warn) warn = "the water sampler refused it after one step: its water is not drawn";
+    sampleWater();
     var b = worldNow(M);
     if (b.frame !== a.frame + 1) return { ok: false, why: "one step took it from frame " + a.frame + " to " + b.frame };
     if (b.w !== a.w || b.h !== a.h || b.d !== a.d) return { ok: false, why: "one step changed its tank" };
     return warn ? { ok: true, at: a, warn: warn } : { ok: true, at: a };
   }
 
-  var api = { PAGE: PAGE, buffer: buffer, growTo: growTo, take: take, cString: cString,
+  var api = { DT: 0.016, PAGE: PAGE, buffer: buffer, growTo: growTo, take: take, cString: cString,
               withCString: withCString, f64: f64, f32: f32, row: row,
               ledger: ledger, parseFirst: parseFirst, cfgJson: cfgJson,
               WORLD: WORLD, isWorldFile: isWorldFile, sha256: sha256, sha256js: sha256js, storedLength: storedLength,

@@ -158,3 +158,27 @@ assert(api.gridFor({currentStrength:5,walls:true,currentMode:1},1920,1080,15)[2]
  mk2.m._oc_water_velocity=()=>1024;mk2.m.wasmMemory.grow(1);
  const again=rd.read(mk2.m,cfg,1,1920,1080,240);assert.equal(mk2.calls(),n1+1,'a moved grid is sampled again');assert(again&&again!==view);}
 console.log('PASS water interpolation, endpoint topology, XYZ sign, midpoint displacement, settling, pause/reduced motion, epoch/gap/return, bounded storage and heap growth validation');
+
+// W4-1: null or a drawable interior at least one cell wide, in either orientation.
+let aspectCases=0;
+for(const short of [100,200,240,1000])for(const ratio of [1,2,8,16,32,64,100,500,1000])
+ for(const [W,H] of [[Math.min(100000,short*ratio),short],[short,Math.min(100000,short*ratio)]])
+ for(const currentMode of [0,1])for(const currentCore of [30,150,400])for(const waveSpeed of [0,6]) {
+  const g=api.gridFor({walls:true,currentStrength:5,currentMode,currentCore,waveSpeed},W,H,15);aspectCases++;
+  if(g)assert(g[2]===0||Math.min(W,H)-2*g[2]>=spacing(g,W,H),'valid one-cell interior '+[W,H,currentMode,currentCore,waveSpeed,g]);
+ }
+assert.equal(api.gridFor({walls:true,currentStrength:5,currentMode:1},100000,100,15),null,'Codex exact repro');
+assert.equal(api.gridFor({walls:true,currentStrength:5,currentCore:400},20000,200,15),null,'Claude exact repro');
+console.log('PASS wall aspect-ratio sweep',aspectCases,'null-or-valid interiors');
+
+for(const r of [0,1,.25,.99999999]) {
+ const w=field(()=>[800,-600,-1]);w.inset=23.1234567;
+ const p=api.createParticles(10,()=>r);p.update(w,1,0,true,0,false);
+ for(let j=0;j<40;j++){w.frame++;p.update(w,1,c.EvoOceanHandoff.DT,true,0,false);
+  for(let i=0;i<p.xyz.length;i+=3)assert(p.xyz[i]>=w.inset&&p.xyz[i]<=w.width-w.inset&&p.xyz[i+1]>=w.inset&&p.xyz[i+1]<=w.height-w.inset,'Float32 positions inside inset, RNG '+r);}
+}
+
+{const old=c.EvoOceanHandoff.DT;c.EvoOceanHandoff.DT=.008;
+ let seeds=0;const p=api.createParticles(1,()=>{seeds++;return .5;}),w=field(()=>[2,0,0]);
+ p.update(w,1,0,true,0,false);const n=seeds;w.frame+=2;p.update(w,1,.016,true,0,false);
+ assert.equal(seeds,n,'gap check follows the shared page DT, not a duplicate .016');c.EvoOceanHandoff.DT=old;}

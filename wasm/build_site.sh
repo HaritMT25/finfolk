@@ -137,7 +137,7 @@ import re, sys
 src = open("web/ocean.html").read()
 assets = '''window.EVO_ASSETS = {
       ocean: "$OC", oceanWasm: "$OC_WASM",
-      worker: "$OCWORKER", handoff: "$OCHANDOFF",
+      worker: "$OCWORKER", handoff: "$OCHANDOFF", water: "$OCWATER",
       mock: "ocean_mock.js",
       three: "$THREE",
       bodyplan: "bodyplan.html"

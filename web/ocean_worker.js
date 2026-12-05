@@ -172,7 +172,10 @@ onmessage = function (e) {
     try { q = ensureModule(msg); } catch (err) { answer({ ok: false, why: "the engine did not load (" + err + ")" }); return; }
     q.then(function () {
       var r;
-      try { r = H.probeWorld(M, msg.data, msg.bytes, msg.expect); }
+      try {
+        if (msg.water) importScripts(msg.water);
+        r = H.probeWorld(M, msg.data, msg.bytes, msg.expect, self.EvoOceanWater);
+      }
       catch (err) {
         r = { ok: false, trap: err instanceof WebAssembly.RuntimeError,
               why: (err instanceof WebAssembly.RuntimeError ? "the engine stopped on it (" : "") + String(err && err.message || err) + (err instanceof WebAssembly.RuntimeError ? ")" : "") };

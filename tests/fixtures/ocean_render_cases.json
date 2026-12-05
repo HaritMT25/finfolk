@@ -36,5 +36,27 @@
     "frame": "cpu: frame (the whole frame callback: two clock reads)",
     "spans": "cpu: every span",
     "spansGpu": "cpu: every span, gpu: frame (one elapsed query around the submission, every 6th)"
+  },
+  "activeWater": {
+    "worldSeed": 42,
+    "visualSeed": 2463534242,
+    "tick": 1,
+    "world": [
+      1920,
+      1080,
+      240
+    ],
+    "population": 12,
+    "config": {
+      "appearance": 3,
+      "walls": true,
+      "waveSpeed": 6,
+      "currentStrength": 5,
+      "deepCurrent": true
+    },
+    "quality": 3,
+    "speed": 1,
+    "governor": false,
+    "colourMode": "appearance"
   }
 }

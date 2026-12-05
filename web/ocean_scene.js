@@ -1898,7 +1898,7 @@
      * keeps the old value. A future reordering of the draw (LOD buckets) must
      * merge in the engine's order, before it. Display only: nothing here
      * reaches the simulation. */
-    var SIM_DT = 0.016;   /* oc_step's fixed step (web/ocean.js DT) */
+    var SIM_DT = window.EvoOceanHandoff.DT;   /* shared with the page and water particle history */
     function swimBufs(cap) { return { n: 0, epoch: -1, tick: 0, ids: new Float64Array(cap), x: new Float32Array(cap), y: new Float32Array(cap), v: new Float32Array(cap) }; }
     var swimA = swimBufs(2048), swimB = swimBufs(2048);
     /* rec: this snapshot's reconciliation (appearanceDrawn): the buffers are
@@ -2226,7 +2226,7 @@
       drawnReduced = reduced; drawnSnow = snowN;
       if (!waterStreaks) waterStreaks = api.createParticles(STREAKS, vrand);
       waterStreaks.update(water, s.worldEpoch, dtSim, WALLS, 0, reduced);
-      var xyz = waterStreaks.xyz, k = 0, P = currents.p, Aa = currents.a;
+      var xyz = waterStreaks.xyz, k = 0, P = currents.p, Aa = currents.a, inset = water.inset || 0;
       for (var i = 0; i < xyz.length; i += 3) {
         var x = xyz[i], y = xyz[i + 1], d = xyz[i + 2];
         api.sample(water, x, y, d, waterVelocity);
@@ -2236,9 +2236,9 @@
         var tail = Math.min(0.28, 16 / speed);
         P[3 * k] = x - halfW; P[3 * k + 1] = -d; P[3 * k + 2] = y - halfH;
         Aa[k++] = 0.85 * speed / (speed + 8);
-        P[3 * k] = Math.max(0, Math.min(W, x - vx * tail)) - halfW;
+        P[3 * k] = Math.max(inset, Math.min(W - inset, x - vx * tail)) - halfW;
         P[3 * k + 1] = -Math.max(0, Math.min(TD, d - vd * tail));
-        P[3 * k + 2] = Math.max(0, Math.min(H, y - vy * tail)) - halfH; Aa[k++] = 0;
+        P[3 * k + 2] = Math.max(inset, Math.min(H - inset, y - vy * tail)) - halfH; Aa[k++] = 0;
       }
       currents.commit(k);
       snowFlow = true;   /* the analytic snow stays hidden while the water is active, drawn or not */

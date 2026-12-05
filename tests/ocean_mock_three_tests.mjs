@@ -51,7 +51,7 @@ const MUTANTS = {
   noRetry: ["if (r.timeout) wm.asked = -1;", ""],                                                                         /* a prewarm past its budget never asked again */
   planesOnce: ["if (p0 === K[0] && p5 === K[1] && p8 === K[2] && p9 === K[3]) return;", "if (K[0] === K[0]) return;"]    /* the side planes never recomputed */
 };
-const SCRIPTS = ["ocean_appearance.js", "ocean_appearance_slots.js", "ocean_shaders.js", "ocean_pose.js", "ocean_water.js", "ocean_materials.js", "ocean_scene_parity.js", "ocean_scene.js"];
+const SCRIPTS = ["ocean_handoff.js", "ocean_appearance.js", "ocean_appearance_slots.js", "ocean_shaders.js", "ocean_pose.js", "ocean_water.js", "ocean_materials.js", "ocean_scene_parity.js", "ocean_scene.js"];
 
 let fails = 0, checks = 0;
 function ok(cond, what, info) {
@@ -386,6 +386,16 @@ async function side(web, tag, opts) {
     out.water.epoch = p.some((v,i)=>v!==before[i]);
     before = p.slice(); w.water.generation++; w.water.frame = w.tick; await frame(w, -1, 0);
     out.water.returned = p.some((v,i)=>v!==before[i]);
+    w.water = Object.assign({}, w.water, { inset: 180, generation: w.water.generation + 1 });
+    let inside = true;
+    for (let n=0;n<40;n++) {
+      w.water.frame=w.tick;await frame(w);
+      const checkPositions=(a,count)=>{ for(let k=0;k<3*count;k+=3)
+        if(Math.abs(a[k])>W/2-180 || Math.abs(a[k+2])>HH/2-180 || a[k+1]>0 || a[k+1]<-D)inside=false; };
+      checkPositions(lines.geometry.attributes.position.array,lines.geometry.drawRange.count);
+      checkPositions(snow.geometry.attributes.position.array,snow.geometry.drawRange.count);
+    }
+    out.water.particlesAndTailsInsideInset=inside;
     w.water = null; await frame(w);
     out.water.off = lines.geometry.drawRange.count === 0 && !snow.visible && snows.filter(o => o.visible).length === 1 &&
       snows.find(o => o.visible).material.vertexShader === ctx.EvoOceanShaders.SNOW_VS;

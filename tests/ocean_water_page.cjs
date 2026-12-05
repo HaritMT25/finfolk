@@ -88,6 +88,26 @@ const HO=require('../web/ocean_handoff.js');
     q.raf(performance.now());assert.equal(q.T.lastS.water,null,'nor on the next frame');assert.equal(q.uncaught.length,0);
     console.log(`  evo.set('waveSpeed', 0) paused, then ${grew?'oc_summary grew the heap':'grow(1) after oc_summary'}: no water view, no old pointer`);
   }
+  // W4-2: accepted console edits refresh a paused display without changing save/restart config.
+  for(const initial of [{},{waveSpeed:6},{waveSpeed:6,currentStrength:5,deepCurrent:true}]) {
+    const q=await bootPage('?seed=7&pop=12&guide=0&intro=0&cfg='+encodeURIComponent(JSON.stringify(initial)));
+    runPage(q,1);if(!q.T.paused)q.key(' ');
+    const savedCfg=JSON.stringify(q.T.runCfg),old=q.T.lastS.water?.velocity.slice(),frame=q.T.lastS.stats[1];
+    const speed=initial.currentStrength?0:initial.waveSpeed?12:6;
+    let syncs=0;const sync=q.M._oc_water_sync;q.M._oc_water_sync=(...a)=>{syncs++;return sync(...a);};
+    assert(q.ctx.EvoOcean.set('waveSpeed',speed));q.raf(performance.now());
+    const w=q.T.lastS.water;assert(w,'water appears/remains after console edit');assert(syncs>0,'paused edit resamples');
+    assert.equal(q.T.lastS.stats[1],frame,'no simulation step');assert.equal(JSON.stringify(q.T.runCfg),savedCfg,'runCfg unchanged');
+    assert.equal(w.flags,initial.currentStrength?1:2,'accepted wave setting drawn');
+    if(old)assert(w.velocity.some((v,i)=>v!==old[i]),'paused velocities changed');
+    assert.equal(sync(w.cols,w.rows),1);assert.deepEqual(Array.from(w.velocity),Array.from(new Float32Array(HO.buffer(q.M),q.M._oc_water_velocity(),q.M._oc_water_float_count())),'display equals edited engine grid');
+    if(!initial.currentStrength){assert(q.ctx.EvoOcean.set('waveSpeed',0));syncs=0;q.raf(performance.now());assert.equal(q.T.lastS.water,null);assert.equal(syncs,0,'C4 after console water off: zero sampler calls');}
+    const cfgBefore=JSON.stringify(q.T.runCfg);
+    assert.equal(q.ctx.EvoOcean.set('waveSpeed',-1),false,'refused edit');q.raf(performance.now());
+    assert.equal(JSON.stringify(q.T.runCfg),cfgBefore,'refusal preserves config');
+    q.edit('waveSpeed',6);q.raf(performance.now());assert.equal(q.T.lastS.water.flags,initial.currentStrength?3:2,'sheet edit supersedes overlay');
+    console.log('PASS paused console water',initial,'->',speed,'runCfg unchanged');
+  }
   // W3-3 (P2-2): with a dashboard over the scene (frame() skips scene.render) the page neither reads nor samples
   // the water: zero oc_water_sync calls on new frames; closed, the next frame samples once and draws again.
   {

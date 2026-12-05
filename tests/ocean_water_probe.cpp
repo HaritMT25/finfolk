@@ -43,6 +43,23 @@ EVO_EXPORT const float* water_test_flow(float x, float y, float d) {
     out[0] = v.x; out[1] = v.y; out[2] = v.d;
     return out;
 }
+// Exercise live flow at the same instant as copyDisplayFlow, independent of grid/interpolation.
+// update() uses wallFlowFast with walls and flowStep otherwise (ocean_world.hpp).
+EVO_EXPORT int water_test_live_check() {
+    oceantransport::FlowState copy; g_world->copyDisplayFlow(copy);
+    const auto& live = ofp::field<ofp::peek::OwFlowState>(*g_world);
+    const auto params = g_world->transportParams();
+    std::uint32_t rng = 0x613c517u;
+    auto random = [&]() { rng = 1664525u*rng + 1013904223u; return float((rng>>8)+0.5)/16777216.0f; };
+    for (int i=0;i<128;++i) {
+        Vec2 p{params.width*random(), params.height*random()}; float d=params.D*random();
+        auto shown=oceantransport::flowAt(copy,params,g_world->frame,p,d);
+        auto step=params.walls ? oceantransport::wallFlowFast(live,params,g_world->frame,p,d)
+                              : oceantransport::flowStep(live,params,g_world->frame,p,d);
+        if(shown.x!=step.x || shown.y!=step.y || shown.d!=step.d) return -i-1;
+    }
+    return 128;
+}
 EVO_EXPORT const char* water_test_nodes() {
     static std::string out;
     ofp::Hasher h;
@@ -76,5 +93,14 @@ int main() {
             std::printf("%d %d %s\n",i,frame,water_test_nodes());
         }
     }
+    for (const char* c : {cfg[0],cfg[3],cfg[4]}) {
+        if (!oc_init(42,1920,1080,240,30,c)) return 5;
+        int previous=0;
+        for (int frame : {1,3,31,127}) {
+            oc_step(frame-previous); previous=frame;
+            if(water_test_live_check()!=128) return 6;
+        }
+    }
+    std::fprintf(stderr,"PASS native copyDisplayFlow == live step flow: 3 topologies x 4 frames x 128 random points\n");
 }
 #endif

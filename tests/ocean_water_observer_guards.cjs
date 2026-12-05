@@ -4,7 +4,7 @@ const assert=require('node:assert/strict'),path=require('node:path');
 const {offCross,requireInputs}=require('./ocean_water_observer.cjs');
 (async()=>{
  assert.throws(()=>requireInputs(undefined,process.argv[4]),/native digest file is required/);
- assert.throws(()=>requireInputs(process.argv[3],undefined),/main ab8d564 module is required/);
+ assert.throws(()=>requireInputs(process.argv[3],undefined),/comparison base module is required/);
  const head=require(path.resolve(process.argv[2])),base=require(path.resolve(process.argv[4]));
  let used=false;
  const mutant=async()=>{used=true;const m=await base(),step=m._oc_step;m._oc_step=n=>step(n+1);return m;};

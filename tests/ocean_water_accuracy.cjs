@@ -142,7 +142,7 @@ function interior(W, H, D, n) {
     }
     return worst;
   }
-  const at = (W, H, D, cfg, steps) => { assert.equal(HO.withCString(m, JSON.stringify(cfg), p => m._oc_init(7, W, H, D, 0, p)), 1);
+  const at = (W, H, D, cfg, steps, seed = 7, population = 0) => { assert.equal(HO.withCString(m, JSON.stringify(cfg), p => m._oc_init(seed, W, H, D, population, p)), 1);
                                          m._oc_step(steps || 1); m._oc_sync(); m._water_test_flow_begin(); };
   const current = (label, W, H, D, cfg, expect, opt) => run(label, () => { at(W, H, D, cfg, opt && opt.steps); return shown(W, H, D, cfg, expect, opt); });
   // Codex's case: glass walls in a small tank (the taper band b = 25 there); 03fcbbe's 3 x 3 grid drew it ~140 degrees off.
@@ -202,6 +202,34 @@ function interior(W, H, D, n) {
     assert(b && b.flags === 1, 'current only after the edit');
     return Math.max(w1, check(m, b, scattered(W, H, D, 400).concat(interior(W, H, D, 5)), 'waves off'));
   });
+  for(const [walls,toroidal] of [[false,false],[true,false],[false,true]]) {
+    const cfg={waveSpeed:6,currentStrength:5,deepCurrent:true,walls,toroidal};
+    at(1920,1080,240,cfg,1);let previous=1;
+    for(const frame of [1,3,31,127]) {
+      m._oc_step(frame-previous);previous=frame;
+      run('Wasm display copy == live step '+JSON.stringify(cfg)+' frame '+frame,()=>{assert.equal(m._water_test_live_check(),128);return 0;});
+    }
+  }
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../web/ocean_config.js'),'utf8'),ctx);
+  const CFG=ctx.EvoOceanConfig,e1=JSON.parse(HO.cString(m,m._oc_e1_preset()));
+  let recipes=0,draws=0,seed=1,families=new Set();
+  while(recipes<30) {
+    const recipeSeed=seed++;let rng=recipeSeed;
+    const rand=()=>((rng=(Math.imul(rng,1664525)+1013904223)>>>0)+0.5)/4294967296;
+    const recipe=CFG.scenario('surprise',{seed:recipeSeed,screen:[1920,1080],walls:true,e1,rand,
+      tank:{width:1920,height:1080,depth:240,walls:true,sideWallBand:80,sideWallTurnRate:2}});
+    if(!(recipe.cfg.waveSpeed>0||recipe.cfg.currentStrength>0))continue;
+    recipes++;families.add(recipe.cfg.waveSpeed>0?'waves':recipe.cfg.currentMode===1?'gyre':'eddies');
+    for(const [W,H] of [[1920,1080],[1080,1920]])for(const frame of [1,600])
+      run('Surprise RNG '+recipeSeed+' '+W+'x'+H+' step '+frame+' '+JSON.stringify(recipe.cfg),()=>{
+        at(W,H,240,recipe.cfg,frame,recipe.seed,recipe.population);
+        const view=api.createReader().read(m,recipe.cfg,recipeSeed,W,H,240);
+        if(!view)return 0;draws++;
+        return check(m,view,scattered(W,H,240,4000,recipeSeed).concat(interior(W,H,240,6)),'Surprise '+recipeSeed);
+      });
+  }
+  assert(draws>0);assert.equal(families.size,3,'waves, gyre and eddies recipes');
+  console.log('Surprise randomized sweep:',recipes,'water recipes, both orientations x 2 frames;',draws,'drawn frames; fixed RNG seeds 1..'+(seed-1));
   const failed = results.filter(r => r[1] === null).length, worst = Math.max(...results.map(r => r[1] || 0));
   console.log(`${results.length - failed}/${results.length} cases; worst passing error ${(worst * 100).toFixed(1)}% of the case's peak speed (TOL ${TOL * 100}%)`);
   assert.equal(failed, 0, 'displayed water matches the engine');

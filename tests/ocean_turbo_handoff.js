@@ -205,7 +205,7 @@ function makeWorker(opts) {
     ctx.self = ctx;
     ctx.importScripts = function () {
         for (const u of arguments) {
-            if (/ocean_handoff\.js$/.test(u)) vm.runInContext(fs.readFileSync(u, 'utf8'), ctx, { filename: u });
+            if (/ocean_(handoff|water)\.js$/.test(u)) vm.runInContext(fs.readFileSync(u, 'utf8'), ctx, { filename: u });
             else if (/evo_ocean\.js$/.test(u)) ctx.createEvoOcean = create;
             else throw new Error('importScripts: ' + u);
         }
@@ -667,7 +667,7 @@ async function bootPage(query, opts) {
             sh.toWorker.push(msg);
             /* a message that loads the module (start, probe): the scripts from web/, the wasm the page pinned */
             w.send(msg.js === undefined ? msg : Object.assign({}, msg, { js: path.join(WEB, 'evo_ocean.js'), wasm: workerWasm(page, msg.wasm),
-                                                                          handoff: path.join(WEB, 'ocean_handoff.js') }));
+                                                                          handoff: path.join(WEB, 'ocean_handoff.js'), water: msg.water ? path.join(WEB, 'ocean_water.js') : undefined }));
         };
         sh.terminate = () => { sh.terminated++; w.kill(); };
         sh.pause = () => { sh.paused = true; };
