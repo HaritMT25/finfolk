@@ -2802,7 +2802,11 @@ PY
 #     (manifest, run, construction) but with invented counters - is ignored by a formal run, which recomputes
 #     every task; an exploratory resume may reuse its cache, and its receipt is not formal
 $PY - "$T" <<'PY' > t50.log 2>&1 || fail "a formal receipt over fabricated cached counters: $(tail -3 t50.log)"
-import argparse, contextlib, io, json, os, shutil, sys
+import argparse, contextlib, io, json, multiprocessing, os, shutil, sys
+# gate.cmd_run opens a multiprocessing.Pool. This script is read from stdin and patches gate in this process, so
+# its workers must be forked: 'forkserver' (Python 3.14's Linux default) and 'spawn' re-import __main__ from the
+# path '<stdin>' (no such file: the pool dies) and would hand the workers an unpatched gate
+multiprocessing.set_start_method("fork")
 sys.path.insert(0, sys.argv[1]); import gate
 m0 = gate.manifest
 gate.manifest = lambda counts=None, spec=None: dict(m0(counts, spec), formal=True)   # the formal path on the toy registration
